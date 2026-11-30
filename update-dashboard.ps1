@@ -150,6 +150,18 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
+& python sync_environment_humidity.py --end $meterEndDate --days $Days
+if ($LASTEXITCODE -ne 0) {
+    $environmentSnapshot = "dashboard\data\environment_humidity.json"
+    if (Test-Path -LiteralPath $environmentSnapshot) {
+        Write-Host "Environment humidity sync failed; reusing the existing snapshot." `
+            -ForegroundColor Yellow
+    }
+    else {
+        throw "Environment humidity sync failed and no local snapshot is available."
+    }
+}
+
 # Only the newest day is queried; the other days are reused from outputs/.
 $arguments = @("run_rolling.py", "--days", $Days, "--jobs", $Jobs, "--skip-existing")
 if ($Date) {

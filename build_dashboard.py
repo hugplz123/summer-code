@@ -27,6 +27,7 @@ DATA_TIMEZONE = "UTC+0"
 CATALOG_SCHEMA_VERSION = "3.7"
 DAY_SCHEMA_VERSION = "3.1"
 HOUR_SCHEMA_VERSION = "3.4"
+SINGLE_ANALYSIS_SCHEMA_VERSION = "1.0"
 ENVIRONMENT_SCHEMA_VERSION = "1.0"
 WAREHOUSE_NUMBER = re.compile(r"^C?0*(\d+)$", re.IGNORECASE)
 WAREHOUSE_COUNT_OVERRIDES = {"nimrod02": 16}
@@ -1215,6 +1216,132 @@ def warehouse_daily_peaks(rows):
     )
 
 
+def single_analysis_daily_values(rows):
+    """Return the compact per-warehouse daily values used by the chart."""
+    temperatures = [
+        value for value in (
+            finite_number(row.get("container_environment_temperature_c"))
+            for row in rows
+        )
+        if value is not None
+    ]
+    humidities = [
+        value for value in (
+            finite_number(row.get("container_environment_humidity_percent"))
+            for row in rows
+        )
+        if value is not None
+    ]
+    actual_powers = [
+        value for value in (
+            finite_number(row.get("actual_power_kw"))
+            for row in rows
+        )
+        if value is not None
+    ]
+    meter_powers = [
+        value for value in (
+            finite_number(row.get("meter_power_kw"))
+            for row in rows
+        )
+        if value is not None
+    ]
+    ratio_power = sum(
+        value for value in (
+            finite_number(row.get("power_ratio_valid_power_sum_w"))
+            for row in rows
+        )
+        if value is not None
+    )
+    ratio_hashrate = sum(
+        value for value in (
+            finite_number(row.get("power_ratio_valid_hashrate_sum_ths"))
+            for row in rows
+        )
+        if value is not None
+    )
+    return {
+        "temperature": (
+            sum(temperatures) / len(temperatures) if temperatures else None
+        ),
+        "temperature_hours": len(temperatures),
+        "humidity": (
+            sum(humidities) / len(humidities) if humidities else None
+        ),
+        "humidity_hours": len(humidities),
+        "actual_power_kw": (
+            sum(actual_powers) / len(actual_powers)
+            if actual_powers else None
+        ),
+        "actual_power_hours": len(actual_powers),
+        "meter_power_kw": (
+            sum(meter_powers) / len(meter_powers) if meter_powers else None
+        ),
+        "meter_hours": len(meter_powers),
+        "ratio": (
+            ratio_power / ratio_hashrate if ratio_hashrate > 0 else None
+        ),
+        "ratio_hours": sum(
+            finite_number(row.get("power_ratio_overall_w_per_th"))
+            is not None
+            for row in rows
+        ),
+    }
+
+
+def single_analysis_site_summary(
+    center_id, center_name, dates, rows_by_date, warehouses
+):
+    """Build one lightweight seven-day chart payload for a site."""
+    site_warehouses = {
+        warehouse_id: warehouse
+        for (site_id, warehouse_id), warehouse in warehouses.items()
+        if site_id == center_id
+    }
+    days = {}
+    summary_dates = []
+    for date in dates:
+        site_rows = [
+            row for row in rows_by_date.get(date, [])
+            if row["data_center_id"] == center_id
+        ]
+        if not site_rows:
+            continue
+        rows_by_warehouse = defaultdict(list)
+        for row in site_rows:
+            rows_by_warehouse[row["warehouse_id"]].append(row)
+            if row["warehouse_id"] not in site_warehouses:
+                site_warehouses[row["warehouse_id"]] = {
+                    "warehouse_name": row.get(
+                        "warehouse_name", row["warehouse_id"]
+                    )
+                }
+        summary_dates.append(iso_date(date))
+        days[iso_date(date)] = {
+            "warehouses": [
+                {
+                    "warehouse_id": warehouse_id,
+                    "warehouse_name": warehouse["warehouse_name"],
+                    "daily": single_analysis_daily_values(
+                        rows_by_warehouse.get(warehouse_id, [])
+                    ),
+                }
+                for warehouse_id, warehouse in sorted(
+                    site_warehouses.items(),
+                    key=lambda item: item[1]["warehouse_name"],
+                )
+            ]
+        }
+    return {
+        "schema_version": SINGLE_ANALYSIS_SCHEMA_VERSION,
+        "site_id": center_id,
+        "site_name": center_name,
+        "timezone": DATA_TIMEZONE,
+        "dates": summary_dates,
+        "days": days,
+    }
+
+
 def write_gzip_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -1542,20 +1669,33 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
     days_dir = data_dir / "days"
     hours_dir = data_dir / "hours"
     details_dir = data_dir / "details"
+    single_analysis_dir = data_dir / "single-analysis"
     days_dir.mkdir(parents=True, exist_ok=True)
     hours_dir.mkdir(parents=True, exist_ok=True)
     details_dir.mkdir(parents=True, exist_ok=True)
+    single_analysis_dir.mkdir(parents=True, exist_ok=True)
     remove_children(
         data_dir,
         {
             "catalog.json", "days", "hours", "details", "lark_power.json",
             "lark_power_history", "model_levels.json", "supabase_power.json",
-            "environment_humidity.json",
+            "environment_humidity.json", "single-analysis",
         },
     )
 
     day_files = set()
     hour_files = set()
+    single_analysis_files = set()
+    for center_id, center_name in site_names.items():
+        summary = single_analysis_site_summary(
+            center_id, center_name, dates, rows_by_date, warehouses
+        )
+        if not summary["dates"]:
+            continue
+        name = f"{center_id}.json.gz"
+        single_analysis_files.add(name)
+        write_gzip_json(single_analysis_dir / name, summary)
+
     for date, rows in rows_by_date.items():
         date_payload = {
             "schema_version": DAY_SCHEMA_VERSION,
@@ -1847,6 +1987,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
 
     remove_children(days_dir, day_files)
     remove_children(hours_dir, hour_files)
+    remove_children(single_analysis_dir, single_analysis_files)
     expected_detail_dirs = {path.split("/", 1)[0] for path in detail_paths}
     remove_children(details_dir, expected_detail_dirs)
     if details_dir.exists():

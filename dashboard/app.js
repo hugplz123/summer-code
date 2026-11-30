@@ -205,6 +205,7 @@ let singleAnalysisSevenDayRequestVersion = 0;
 let detailDragState = null;
 const hourCache = new Map();
 const dayTrendCache = new Map();
+const singleAnalysisSummaryCache = new Map();
 const detailSummaryCache = new Map();
 const detailMachineCache = new Map();
 const detailColumnOrder = {};
@@ -2807,6 +2808,21 @@ function loadDayTrend(siteId, date) {
   return promise;
 }
 
+function loadSingleAnalysisSummary(siteId) {
+  if (singleAnalysisSummaryCache.has(siteId)) {
+    return singleAnalysisSummaryCache.get(siteId);
+  }
+  const version = encodeURIComponent(
+    catalog?.data_version || catalog?.exported_at || catalog?.latest_date,
+  );
+  const promise = fetchGzipJson(
+    `data/single-analysis/${siteId}.json.gz?v=${version}`,
+  );
+  singleAnalysisSummaryCache.set(siteId, promise);
+  promise.catch(() => singleAnalysisSummaryCache.delete(siteId));
+  return promise;
+}
+
 function meterTrendHours(dayPayload, warehouseId, date) {
   const expectedDate = compactDate(date);
   const slots = Array.from({ length: expectedHoursPerDay }, () => null);
@@ -3688,13 +3704,18 @@ function singleAnalysisValidHourCount(warehouse, metric, seriesKey) {
 }
 
 function singleAnalysisWarehouseHasData(warehouse) {
-  return warehouse.hours.some(entry => entry && [
-    entry.temperature,
-    entry.humidity,
-    entry.actualPowerKw,
-    entry.meterPowerKw,
-    entry.ratio,
-  ].some(value => finite(value)));
+  if (Array.isArray(warehouse?.hours)
+    && warehouse.hours.some(entry => entry && [
+      entry.temperature,
+      entry.humidity,
+      entry.actualPowerKw,
+      entry.meterPowerKw,
+      entry.ratio,
+    ].some(value => finite(value)))) {
+    return true;
+  }
+  return ["temperature", "humidity", "actualPowerKw", "meterPowerKw", "ratio"]
+    .some(key => finite(warehouse?.daily?.[key]));
 }
 
 function singleAnalysisBuildWarehouse(warehouseId, warehouseName) {
@@ -3854,6 +3875,52 @@ function singleAnalysisSevenDayDates(site = currentSite(), date = selectedDate) 
     .slice(-7);
 }
 
+function singleAnalysisSummaryPayloadState(payload, site, requestedDates) {
+  const days = payload?.days || {};
+  const statesByDate = {};
+  for (const date of requestedDates) {
+    const day = days[date];
+    if (!day) continue;
+    const warehouseRows = Array.isArray(day.warehouses)
+      ? day.warehouses : [];
+    const warehouseStates = warehouseRows.map(warehouse => {
+      const daily = warehouse.daily || {};
+      return {
+        warehouseId: warehouse.warehouse_id,
+        warehouseName: warehouse.warehouse_name
+          || warehouse.warehouse_id,
+        hours: [],
+        daily: {
+          temperature: finite(daily.temperature)
+            ? Number(daily.temperature) : null,
+          humidity: finite(daily.humidity)
+            ? Number(daily.humidity) : null,
+          actualPowerKw: finite(daily.actual_power_kw)
+            ? Number(daily.actual_power_kw) : null,
+          meterPowerKw: finite(daily.meter_power_kw)
+            ? Number(daily.meter_power_kw) : null,
+          ratio: finite(daily.ratio) ? Number(daily.ratio) : null,
+          temperatureHours: Number(daily.temperature_hours) || 0,
+          humidityHours: Number(daily.humidity_hours) || 0,
+          actualPowerHours: Number(daily.actual_power_hours) || 0,
+          meterHours: Number(daily.meter_hours) || 0,
+          ratioHours: Number(daily.ratio_hours) || 0,
+        },
+      };
+    });
+    if (!warehouseStates.length) continue;
+    statesByDate[date] = {
+      contextKey: `${site.data_center_id}/${date}`,
+      siteId: site.data_center_id,
+      siteName: site.data_center_name,
+      date,
+      warehouses: warehouseStates,
+      hoveredIndex: null,
+    };
+  }
+  return statesByDate;
+}
+
 function singleAnalysisSevenDayWarehouse(date, warehouseId) {
   return singleAnalysisSevenDayState?.statesByDate?.[date]?.warehouses?.find(
     warehouse => warehouse.warehouseId === warehouseId,
@@ -3873,7 +3940,42 @@ function singleAnalysisSevenDayValue(
   );
 }
 
-function ensureSingleAnalysisSevenDayData() {
+function singleAnalysisSevenDayDateHasValue(date, selected) {
+  const series = singleAnalysisSeries();
+  return selected.some(warehouse =>
+    series.some(item =>
+      singleAnalysisSevenDayValue(
+        date,
+        warehouse.warehouseId,
+        singleAnalysisMetric,
+        item.key,
+      ) != null
+    )
+  );
+}
+
+function singleAnalysisSevenDayCoverage(selected) {
+  const state = singleAnalysisSevenDayState;
+  if (!state?.dates?.length) {
+    return {
+      available: 0,
+      total: singleAnalysisSevenDayDates().length,
+      missingDates: [],
+    };
+  }
+  const availableDates = state.dates.filter(date =>
+    singleAnalysisSevenDayDateHasValue(date, selected)
+  );
+  return {
+    available: availableDates.length,
+    total: state.dates.length,
+    missingDates: state.dates.filter(date =>
+      !singleAnalysisSevenDayDateHasValue(date, selected)
+    ),
+  };
+}
+
+async function ensureSingleAnalysisSevenDayData() {
   const site = currentSite();
   const contextKey = singleAnalysisContext(site, selectedDate);
   if (!site || !contextKey) return;
@@ -3896,17 +3998,44 @@ function ensureSingleAnalysisSevenDayData() {
 
   const requestVersion = ++singleAnalysisSevenDayRequestVersion;
   singleAnalysisSevenDayLoadingKey = contextKey;
-  Promise.all(requestedDates.map(date =>
-    loadDayTrend(site.data_center_id, date)
-      .then(payload => ({
-        date,
-        state: singleAnalysisPayloadState(payload, site, date),
-      }))
-      .catch(error => {
-        console.error(error);
-        return { date, state: null };
-      })
-  )).then(results => {
+  try {
+    const payload = await loadSingleAnalysisSummary(site.data_center_id);
+    if (requestVersion !== singleAnalysisSevenDayRequestVersion
+      || singleAnalysisContextKey !== contextKey) return;
+    const statesByDate = singleAnalysisSummaryPayloadState(
+      payload,
+      site,
+      requestedDates,
+    );
+    if (!Object.keys(statesByDate).length) {
+      throw Error("七日汇总没有可用数据");
+    }
+    const missingDates = requestedDates.filter(date => !statesByDate[date]);
+    singleAnalysisSevenDayState = {
+      contextKey,
+      dates: requestedDates,
+      statesByDate,
+      missingDates,
+      source: "summary",
+      error: "",
+    };
+    singleAnalysisSevenDayLoadingKey = "";
+    if (singleAnalysisMode === "seven-day") renderSingleAnalysis();
+  } catch (summaryError) {
+    if (requestVersion !== singleAnalysisSevenDayRequestVersion
+      || singleAnalysisContextKey !== contextKey) return;
+    console.warn("七日汇总不可用，回退到逐日数据。", summaryError);
+    const results = await Promise.all(requestedDates.map(date =>
+      loadDayTrend(site.data_center_id, date)
+        .then(payload => ({
+          date,
+          state: singleAnalysisPayloadState(payload, site, date),
+        }))
+        .catch(error => {
+          console.warn(`七日数据读取失败：${date}`, error);
+          return { date, state: null };
+        })
+    ));
     if (requestVersion !== singleAnalysisSevenDayRequestVersion
       || singleAnalysisContextKey !== contextKey) return;
     const statesByDate = Object.fromEntries(
@@ -3914,16 +4043,19 @@ function ensureSingleAnalysisSevenDayData() {
         .filter(result => result.state)
         .map(result => [result.date, result.state]),
     );
+    const missingDates = requestedDates.filter(date => !statesByDate[date]);
     singleAnalysisSevenDayState = {
       contextKey,
       dates: requestedDates,
       statesByDate,
+      missingDates,
+      source: "day-files",
       error: Object.keys(statesByDate).length
         ? "" : "近 7 天数据读取失败，请稍后重试",
     };
     singleAnalysisSevenDayLoadingKey = "";
     if (singleAnalysisMode === "seven-day") renderSingleAnalysis();
-  });
+  }
 }
 
 function renderSingleAnalysisLoading(message) {
@@ -4119,7 +4251,9 @@ function renderSingleAnalysisTooltip(
     return;
   }
   const series = singleAnalysisSeries(singleAnalysisMetric);
-  const rows = selected.map(warehouse => {
+  const tooltipSelected = singleAnalysisMode === "daily"
+    ? selected.slice(index, index + 1) : selected;
+  const rows = tooltipSelected.map(warehouse => {
     const readings = series.map(item => {
       const mode = singleAnalysisMetricMode();
       const value = mode === "daily"
@@ -4184,7 +4318,7 @@ function renderSingleAnalysisTooltip(
           singleAnalysisSevenDayState.dates[index]
         )}`
       : `浏览器本地 ${hourLabel(singleAnalysisHourForIndex(index))}`;
-  tooltip.classList.toggle("is-many", selected.length > 8);
+  tooltip.classList.toggle("is-many", tooltipSelected.length > 8);
   tooltip.classList.toggle("is-multi", series.length > 1);
   tooltip.innerHTML = `<div class="single-analysis-tooltip-head">
       <span>${esc(heading)}</span>
@@ -4341,7 +4475,21 @@ function renderSingleAnalysisChart() {
           x="${Math.max(pad.left, x(index) - half)}" y="${pad.top}"
           width="${Math.max(1, half * 2)}" height="${plotH}"/>`;
       }).join("")
-    : "";
+    : mode === "seven-day"
+      ? sevenDates.map((date, index) => {
+          const hasValue = singleAnalysisSevenDayDateHasValue(date, visible);
+          if (hasValue) return "";
+          const half = plotW / Math.max(1, sevenDates.length - 1) / 2;
+          const left = Math.max(pad.left, x(index) - half);
+          const right = Math.min(width - pad.right, x(index) + half);
+          return `<rect class="single-analysis-missing-day"
+              x="${left}" y="${pad.top}"
+              width="${Math.max(1, right - left)}" height="${plotH}"/>
+            <text class="single-analysis-missing-label"
+              x="${x(index)}" y="${pad.top + 15}"
+              text-anchor="middle">无数据</text>`;
+        }).join("")
+      : "";
   const bars = [];
   const paths = [];
   const points = [];
@@ -4503,8 +4651,14 @@ function renderSingleAnalysis() {
   const definition = singleAnalysisMetricDefinition();
   $("single-analysis-title").textContent =
     `${state.siteName} · 单箱对比`;
+  const sevenDayCoverage = singleAnalysisMode === "seven-day"
+    ? singleAnalysisSevenDayCoverage(singleAnalysisSelectedWarehouses())
+    : null;
+  const sevenDayCoverageLabel = sevenDayCoverage
+    ? ` · 近 7 天有数据 ${sevenDayCoverage.available}/${sevenDayCoverage.total} 天`
+    : "";
   $("single-analysis-meta").textContent =
-    `${localDayRangeLabel(state.date)} · UTC 数据日 ${state.date} · 展示时区 ${TIMEZONE_SCOPE}`;
+    `${localDayRangeLabel(state.date)} · UTC 数据日 ${state.date} · 展示时区 ${TIMEZONE_SCOPE}${sevenDayCoverageLabel}`;
   renderSingleAnalysisOptions();
   renderSingleAnalysisSelected();
   renderSingleAnalysisLegend();

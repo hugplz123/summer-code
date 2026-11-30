@@ -3734,6 +3734,16 @@ tbody tr:hover { background: #f4faf8; }
   fill: #eef2f0;
 }
 
+  .single-analysis-missing-day {
+    fill: #f4f1ea;
+  }
+
+  .single-analysis-missing-label {
+    fill: #9a8b73;
+    font-size: 9px;
+    letter-spacing: 0;
+  }
+
 .single-analysis-line {
   fill: none;
   stroke-width: 2.2;

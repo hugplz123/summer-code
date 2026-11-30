@@ -331,7 +331,7 @@ function larkKey(site, warehouseNumber) {
 
 function verifyPublishedData() {
   const catalog = readJson(path.join(DATA, "catalog.json"));
-  assert.equal(catalog.schema_version, "3.6");
+  assert.equal(catalog.schema_version, "3.7");
   assert.equal(catalog.timezone, "UTC+0");
   assert.equal(catalog.date_range.days, 7);
   assert.equal(catalog.available_dates.length, 7);
@@ -597,7 +597,7 @@ function verifyPublishedData() {
     const file = path.join(DATA, "days", `${date.replaceAll("-", "")}.json.gz`);
     assert(fs.existsSync(file), `missing day file: ${file}`);
     const day = readGzipJson(file);
-    assert.equal(day.schema_version, "3.0");
+    assert.equal(day.schema_version, "3.1");
     assert.equal(day.date, date);
     assert.equal(day.timezone, "UTC+0");
     assert(Array.isArray(day.warehouse_rows) && day.warehouse_rows.length);
@@ -634,7 +634,7 @@ function verifyPublishedData() {
       );
       assert(fs.existsSync(siteFile), `missing site day file: ${siteFile}`);
       const siteDay = readGzipJson(siteFile);
-      assert.equal(siteDay.schema_version, "3.0");
+      assert.equal(siteDay.schema_version, "3.1");
       assert.equal(siteDay.date, date);
       assert(siteDay.warehouse_rows.every(
         row => row.data_center_id === site.data_center_id,
@@ -657,12 +657,12 @@ function verifyPublishedData() {
       );
       for (const hour of siteHours) {
         const hourName = `${site.data_center_id}-${date.replaceAll("-", "")}-` +
-          `${String(hour).slice(-2)}.json.gz`;
+          `${String(hour % 100).padStart(2, "0")}.json.gz`;
         const hourFile = path.join(DATA, "hours", hourName);
         expectedHourFiles.add(hourName);
         assert(fs.existsSync(hourFile), `missing hour file: ${hourFile}`);
         const hourData = readGzipJson(hourFile);
-        assert.equal(hourData.schema_version, "3.3");
+        assert.equal(hourData.schema_version, "3.4");
         assert.equal(hourData.date, date);
         assert.equal(hourData.hour, hour);
         assert.deepEqual(
@@ -724,7 +724,12 @@ function verifyPublishedData() {
     const rows = rowsByDate.get(daily.date).filter(row =>
       row.data_center_id === daily.data_center_id
     );
-    const expectedHours = [...new Set(rows.map(row => row.hour))]
+    const powerRows = rows.filter(row =>
+      row.actual_power_kw != null
+        || Number(row.machine_count || 0) > 0
+        || row.meter_power_kw != null
+    );
+    const expectedHours = [...new Set(powerRows.map(row => row.hour))]
       .sort((a, b) => a - b);
     const machineRows = rows.filter(row =>
       row.actual_power_kw != null || Number(row.machine_count || 0) > 0
@@ -734,7 +739,7 @@ function verifyPublishedData() {
       if (!warehouseCounts[row.warehouse_id]) warehouseCounts[row.warehouse_id] = 0;
       warehouseCounts[row.warehouse_id] += 1;
     }
-    assert.equal(rows.length, daily.warehouse_rows);
+    assert.equal(powerRows.length, daily.warehouse_rows);
     assert.deepEqual(daily.hours, expectedHours);
     assert.equal(daily.hours_with_data, expectedHours.length);
     assert.equal(daily.expected_hours, EXPECTED_HOURS_PER_DAY);
@@ -757,7 +762,7 @@ function verifyPublishedData() {
       Object.values(warehouseCounts)
         .filter(count => count < EXPECTED_HOURS_PER_DAY).length);
     assert.equal(daily.warehouses_with_data,
-      new Set(rows.map(row => row.warehouse_id)).size);
+      new Set(powerRows.map(row => row.warehouse_id)).size);
     assert.equal(daily.machine_warehouses_with_data,
       Object.keys(warehouseCounts).length);
     assert.equal(daily.warehouses_without_data,
@@ -943,15 +948,31 @@ async function verifyBrowser(catalog) {
       timeout: 60000,
     });
     await page.waitForSelector(".warehouse-card", { timeout: 60000 });
+    await page.waitForFunction(() =>
+      singleAnalysisState?.warehouses?.length > 0, null, { timeout: 60000 });
     assert(requests.some(url => /\/data\/hours\/[^?]+\.json\.gz/.test(url)));
-    assert(!requests.some(url => /\/data\/days\//.test(url)));
+    const expectedInitialDayUrl =
+      `/data/days/${catalog.sites.find(site =>
+        site.data_center_name === "WhiteOak01"
+      ).data_center_id}-${catalog.latest_date.replaceAll("-", "")}.json.gz`;
+    const initialDayRequests = requests.filter(url =>
+      url.includes("/data/days/")
+    );
+    assert.equal(initialDayRequests.length, 1,
+      "初始化只能读取当前选中日期的一份日报");
+    assert(initialDayRequests[0].includes(expectedInitialDayUrl),
+      "初始化日报必须对应当前选中场地和日期");
 
     const whiteoak = catalog.sites.find(site =>
       site.data_center_name === "WhiteOak01"
     );
     const latestDayRows = readGzipJson(path.join(
       DATA, "days", `${catalog.latest_date.replaceAll("-", "")}.json.gz`,
-    )).warehouse_rows;
+    )).warehouse_rows.filter(row =>
+      row.actual_power_kw != null
+        || Number(row.machine_count || 0) > 0
+        || row.meter_power_kw != null
+    );
     const larkSnapshotDate = catalog.lark_power.latest_snapshot_date;
     const latestLarkSnapshot = readJson(
       path.join(DATA, "lark_power.json"),
@@ -1015,7 +1036,8 @@ async function verifyBrowser(catalog) {
       ),
     });
     const populatedMachinePowerValues = await page.locator(
-      ".warehouse-card:not(.missing-card):not(.meter-only-card) "
+      ".warehouse-card:not(.missing-card):not(.meter-only-card)"
+        + ":not(.environment-only-card) "
         + ".machine-power-metric strong",
     ).allTextContents();
     assert(populatedMachinePowerValues.length > 0);
@@ -1051,7 +1073,9 @@ async function verifyBrowser(catalog) {
         )
         .map(row => row.warehouse_id),
     );
-    assert.equal(await page.locator(".warehouse-card.missing-card").count(),
+    assert.equal(await page.locator(
+      ".warehouse-card.missing-card, .warehouse-card.environment-only-card"
+    ).count(),
       whiteoak.warehouse_count - whiteoakActiveIds.size);
     assert.equal(
       await page.locator("#metrics .overview-stat").count(),
@@ -1113,6 +1137,26 @@ async function verifyBrowser(catalog) {
       await page.locator(".warehouse-card .capacity-row").count(),
       boxesWithData * capacityRowsPerWarehouse,
     );
+    const capacityShares = page.locator(
+      ".warehouse-card .capacity-row .capacity-share",
+    );
+    assert.equal(
+      await capacityShares.count(),
+      boxesWithData * capacityRowsPerWarehouse,
+    );
+    const firstCapacityShare = await capacityShares.first().evaluate(node => ({
+      title: node.title,
+      share: node.dataset.sharePercent,
+      actual: node.dataset.actualPowerKw,
+      denominator: node.dataset.denominatorKw,
+    }));
+    assert(firstCapacityShare.title.includes("矿箱小时实际功率"));
+    assert(firstCapacityShare.title.includes("÷"));
+    if (firstCapacityShare.share) {
+      const expectedShare = Number(firstCapacityShare.actual)
+        / Number(firstCapacityShare.denominator) * 100;
+      assert(Math.abs(Number(firstCapacityShare.share) - expectedShare) < 1e-9);
+    }
     assert.equal(await page.locator(
       ".warehouse-card .distribution-trigger",
     ).count(), boxesWithData);
@@ -1274,7 +1318,7 @@ async function verifyBrowser(catalog) {
         .map(row => [row.warehouse_id, row]),
     );
     const cardIds = () => page.locator(
-      ".warehouse-card:not(.missing-card)",
+      ".warehouse-card:not(.missing-card):not(.environment-only-card)",
     ).evaluateAll(cards => cards.map(card => card.dataset.warehouseId));
     const warehouseActualMargin = row => {
       const theory = Number(row.theoretical_power_kw);
@@ -1421,11 +1465,8 @@ async function verifyBrowser(catalog) {
     await page.waitForSelector("#meter-trend[open]");
     await page.waitForFunction(() => meterTrendState?.hours?.length > 0);
     const meterRequests = requests.slice(meterRequestsBefore);
-    assert(meterRequests.some(url =>
-      url.includes(
-        `/data/days/${whiteoak.data_center_id}-${catalog.latest_date.replaceAll("-", "")}.json.gz`,
-      )
-    ), "电表趋势应读取所选场地和日期对应的日压缩包");
+    assert(!meterRequests.some(url => url.includes("/data/days/")),
+      "电表趋势应复用已加载的当日日报");
     assert(!meterRequests.some(url => url.includes("supabase_power.json")));
     assert.equal(
       await page.evaluate(() => meterTrendState.warehouseId),
@@ -1979,10 +2020,17 @@ async function verifyBrowser(catalog) {
       ).count(),
       4,
     );
-    assert.equal(await page.locator("#detail-metrics .metric").count(), 11);
+    assert.equal(
+      await page.locator(
+        '.detail-metric-group[data-detail-group="environment"] .metric',
+      ).count(),
+      3,
+    );
+    assert.equal(await page.locator("#detail-metrics .metric").count(), 14);
     const detailMetricsText = await page.locator("#detail-metrics").textContent();
     assert(detailMetricsText.includes("矿箱层面指标"));
     assert(detailMetricsText.includes("矿机层面指标"));
+    assert(detailMetricsText.includes("环境温湿度"));
     assert(detailMetricsText.includes("单机理论平均功率"));
     assert(detailMetricsText.includes("矿箱理论功率 1,000 kW"));
     assert(detailMetricsText.includes("矿箱小时实际功率"));
@@ -2029,7 +2077,7 @@ async function verifyBrowser(catalog) {
     ));
     assert(dailyPeakCardText.includes("最高功率小时"));
     assert(dailyPeakCardText.includes(
-      `按有效 ${expectedMachineStats.machine_daily_avg_peak_valid_hours} 小时平均`,
+      `按有效 ${expectedMachineStats.machine_daily_avg_peak_valid_hours} 小时算术平均`,
     ));
     await page.screenshot({
       path: path.join(ROOT, "outputs", "dashboard-check", "peak-machine.png"),
@@ -2261,18 +2309,25 @@ async function verifyBrowser(catalog) {
     );
     assert.equal(await page.locator(".warehouse-card").count(),
       nimrod.warehouse_count);
-    assert.equal(await page.locator(".warehouse-card.missing-card").count(), 2);
+    assert.equal(
+      await page.locator(".warehouse-card.environment-only-card").count(),
+      2,
+    );
+    assert.equal(await page.locator(".warehouse-card.missing-card").count(), 0);
     for (const warehouse of nimrodMissingWarehouses) {
       const card = page.locator(
         `[data-warehouse-id="${warehouse.warehouse_id}"]`,
       );
       assert.equal(await card.count(), 1);
-      assert((await card.textContent()).includes("本小时矿箱数据缺失"));
-      assert((await card.textContent()).includes("不代表矿箱实际功率为 0 kW"));
+      assert((await card.textContent()).includes("本小时功率数据缺失"));
+      assert((await card.textContent()).includes(
+        "本小时只有温湿度数据，不推断停电或 0 kW"
+      ));
       assert.equal(await card.locator(".card-coverage").count(), 1);
       assert((await card.locator(".card-coverage").textContent()).includes(
         "0/24 小时"
       ));
+      assert.equal(await card.locator("[data-detail-id]").count(), 0);
     }
     const nimrodDaily = nimrod.daily_summary.find(item =>
       item.date === catalog.latest_date
