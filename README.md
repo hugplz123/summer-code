@@ -1,6 +1,6 @@
 # 矿箱负荷看板
 
-线上看板：<https://hugplz123.github.io/miner-dashboard/>
+线上看板：<https://hugplz123.github.io/summer-code/>
 
 当前版本覆盖除 Koye01 外的 5 个场地，默认展示最新可用一天，并保留最近 7 天趋势。
 所有业务日期和小时均按数据库 `hour` 原值解释为 UTC+0，不做 UTC+8 换算。
