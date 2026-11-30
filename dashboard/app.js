@@ -300,15 +300,17 @@ function finiteCount(rows, key) {
   return rows.filter(row => finite(row[key])).length;
 }
 
-function weightedSampleMean(rows, field) {
+function weightedSampleMean(rows, field, normalize = value => value) {
   let count = 0;
   let sum = 0;
   for (const row of rows) {
     const sample = row.metric_samples?.[field];
     if (!sample || !finite(sample.count) || !finite(sample.sum)
       || Number(sample.count) <= 0) continue;
+    const normalizedSum = normalize(Number(sample.sum));
+    if (!finite(normalizedSum)) continue;
     count += Number(sample.count);
-    sum += Number(sample.sum);
+    sum += Number(normalizedSum);
   }
   return count > 0 ? sum / count : null;
 }
@@ -340,7 +342,9 @@ function mergeDetailRows(sourceRows, groupKeys) {
       rows, "power_ratio_w_per_th",
     );
     merged.rejected_rate_avg = weightedSampleMean(rows, "rejected_rate");
-    merged.temperature_avg_c = weightedSampleMean(rows, "temperature_c");
+    merged.temperature_avg_c = weightedSampleMean(
+      rows, "temperature_c", machineTemperature,
+    );
     merged.power_ratio_overall_w_per_th =
       merged.power_ratio_valid_hashrate_sum_ths > 0
         ? merged.power_ratio_valid_power_sum_w
@@ -351,7 +355,11 @@ function mergeDetailRows(sourceRows, groupKeys) {
       "temperature_max_c", "temperature_min_c",
       "power_ratio_max_w_per_th", "power_ratio_min_w_per_th",
     ]) {
-      const values = rows.map(row => Number(row[field])).filter(Number.isFinite);
+      const values = rows.map(row =>
+        field.startsWith("temperature")
+          ? machineTemperature(row[field])
+          : Number(row[field])
+      ).filter(Number.isFinite);
       if (!values.length) {
         merged[field] = null;
       } else if (field.includes("_max")) {
@@ -370,6 +378,12 @@ function ratioCoverage(row) {
 
 function finite(value) {
   return value != null && Number.isFinite(Number(value));
+}
+
+function machineTemperature(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 && number <= 125
+    ? number : null;
 }
 
 function powerGap(row) {
@@ -1030,7 +1044,7 @@ function distributionTriggerHTML(row) {
       <span>箱内配置分布</span>
       ${machineHoursAvailable
         ? templateSummaryHTML(row, templates, workModes)
-        : `<span class="distribution-summary-line is-muted">矿机小时数据未采集</span>`}
+        : `<span class="distribution-summary-line is-muted">无矿机小时数据</span>`}
     </div>
     <button type="button" data-distribution-id="${esc(row.warehouse_id)}"${hasDistribution ? "" : " disabled"} title="${hasDistribution ? "查看算力组和档位分布" : "当前小时没有分布数据"}">
       <i data-lucide="chart-pie"></i>${hasDistribution ? "查看分布" : "暂无分布"}
@@ -1277,7 +1291,7 @@ function meterPowerHTML(row) {
       <div class="meter-power-copy">
         <span>矿箱电表小时实测功率</span>
         <time class="meter-power-time">采样时间未记录</time>
-        <strong>未采集</strong>
+        <strong>—</strong>
       </div>
       <div class="meter-power-context">
         <span>本小时没有对应电表记录</span>
@@ -1457,7 +1471,7 @@ function cardHTML(row) {
         : environmentOnly
           ? `<span class="reporting meter-only">本小时功率数据缺失</span>`
         : !machineDataAvailable
-          ? `<span class="reporting meter-only">矿机数据未采集</span>`
+          ? `<span class="reporting meter-only">矿机数据缺失</span>`
           : ""}${reportingBadge}</div>
       <div class="power-line">
         <span class="actual-power${machineDataAvailable ? "" : " unavailable"}">${machineDataAvailable ? fmt(row.actual_power_kw) : "—"}${machineDataAvailable ? "<small>kW</small>" : ""}</span>
@@ -1500,7 +1514,7 @@ function cardHTML(row) {
         <span>本小时运行矿机数量</span>
         <strong>${machineDataAvailable
           ? `${row.machine_count}<small>台</small>`
-          : `<span class="unavailable-value">未采集</span>`}</strong>
+          : `<span class="unavailable-value">—</span>`}</strong>
       </div>
     </div>
     ${distributionTriggerHTML(row)}
@@ -1747,8 +1761,7 @@ function dailySeries() {
         finite(item.container_environment_humidity_avg_percent)
           ? Number(item.container_environment_humidity_avg_percent) : null,
       machineTemperature:
-        finite(item.machine_temperature_avg_c)
-          ? Number(item.machine_temperature_avg_c) : null,
+        machineTemperature(item.machine_temperature_avg_c),
       environmentAvailable: Boolean(item.environment_hours_with_data),
       powerAvailable: Boolean(observed),
       theoreticalPower: siteTheoreticalPower(item),
@@ -1764,9 +1777,10 @@ function hourlyFallbackSummary(rows) {
   const machineRows = rows.filter(row =>
     finite(row.actual_power_kw) || Number(row.machine_count) > 0
   );
-  const averageField = (sourceRows, key) => {
+  const averageField = (sourceRows, key, normalize = value => value) => {
     const values = sourceRows
       .map(row => Number(row[key]))
+      .map(normalize)
       .filter(Number.isFinite);
     return values.length
       ? values.reduce((total, value) => total + value, 0) / values.length
@@ -1814,7 +1828,9 @@ function hourlyFallbackSummary(rows) {
     site_environment_humidity_percent: siteEnvironmentHumidity,
     container_environment_temperature_c: containerEnvironmentTemperature,
     container_environment_humidity_percent: containerEnvironmentHumidity,
-    machine_temperature_c: averageField(machineRows, "temperature_avg_c"),
+    machine_temperature_c: averageField(
+      machineRows, "temperature_avg_c", machineTemperature,
+    ),
     environment_data_available: [
       siteEnvironmentTemperature,
       siteEnvironmentHumidity,
@@ -1876,7 +1892,7 @@ function hourlySeries() {
       containerEnvironmentHumidity:
         summary?.container_environment_humidity_percent
           ?? fallback.container_environment_humidity_percent,
-      machineTemperature: summary?.machine_temperature_c
+      machineTemperature: machineTemperature(summary?.machine_temperature_c)
         ?? fallback.machine_temperature_c,
       environmentAvailable: Boolean(
         summary?.environment_data_available
@@ -2172,7 +2188,7 @@ function renderTrend() {
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
   const ratioMode = trendMetric === "ratio";
-  const scaleValues = ratioMode
+  const scaleValues = ratioMode || environmentMode
     ? allValues
     : allValues.filter(value => value > 0);
   const valuesInScale = scaleValues.length ? scaleValues : allValues;
@@ -3003,8 +3019,8 @@ function renderMeterTrendChart(state) {
           : hourLabel(hourForIndex(selectedIndex)),
       )}</div>
       <div class="meter-trend-tooltip-grid">
-        <span>电表小时实测功率</span><b>${finite(selectedPoint.meterPower) ? `${fmt(selectedPoint.meterPower)} kW` : "未采集"}</b>
-        <span>矿箱小时实际功率</span><b>${finite(selectedPoint.actualPower) ? `${fmt(selectedPoint.actualPower)} kW` : "未采集"}</b>
+        <span>电表小时实测功率</span><b>${finite(selectedPoint.meterPower) ? `${fmt(selectedPoint.meterPower)} kW` : "—"}</b>
+        <span>矿箱小时实际功率</span><b>${finite(selectedPoint.actualPower) ? `${fmt(selectedPoint.actualPower)} kW` : "—"}</b>
       </div>`
     : `<div class="meter-trend-tooltip-head">该小时无功率数据</div>
       <div class="meter-trend-tooltip-time">${esc(hourLabel(hourForIndex(selectedIndex)))}</div>`;
@@ -4634,9 +4650,15 @@ function renderDetailSummary(row) {
       },
       {
         label: "矿箱内矿机小时平均温度 / 最高温度",
-        value: `${fmt(row.temperature_avg_c)} / ${fmt(row.temperature_max_c)}`,
-        unit: "°C",
-        note: "口径：平均值为该小时箱内有效矿机温度算术平均；最高温度为有效样本最大值",
+        value: finite(machineTemperature(row.temperature_avg_c))
+          || finite(machineTemperature(row.temperature_max_c))
+          ? `${finite(machineTemperature(row.temperature_avg_c))
+            ? `${fmt(machineTemperature(row.temperature_avg_c))} °C` : "—"}
+            / ${finite(machineTemperature(row.temperature_max_c))
+            ? `${fmt(machineTemperature(row.temperature_max_c))} °C` : "—"}`
+          : "—",
+        unit: "",
+        note: "口径：仅统计 >0°C 的有效矿机温度；原始 0°C 不计入平均或最高温度",
       },
       {
         label: "矿箱小时平均拒绝率 / 最高拒绝率",
@@ -4668,9 +4690,10 @@ function renderDetailSummary(row) {
       },
       {
         label: "矿箱内矿机小时平均温度",
-        value: fmt(row.temperature_avg_c),
-        unit: "°C",
-        note: "口径：该小时箱内有效矿机温度算术平均",
+        value: finite(machineTemperature(row.temperature_avg_c))
+          ? fmt(machineTemperature(row.temperature_avg_c)) : "—",
+        unit: finite(machineTemperature(row.temperature_avg_c)) ? "°C" : "",
+        note: "口径：仅统计 >0°C 的有效矿机温度；原始 0°C 不参与统计",
       },
     ],
   ) + detailMetricGroup(
@@ -4736,7 +4759,8 @@ function machinePeakCardsHTML(row) {
       <div class="machine-peak-card-facts">
         <span>${factPrefix}单机小时平均算力<b>${fmt(hashrate)} TH/s</b></span>
         <span>${factPrefix}单机功耗比<b>${fmtRatio(ratio)} W/TH</b></span>
-        <span>${factPrefix}单机温度<b>${fmt(temperature)} °C</b></span>
+        <span>${factPrefix}单机温度<b>${temperature == null
+          ? "—" : `${fmt(temperature)} °C`}</b></span>
         <span>${factPrefix}单机拒绝率<b>${percent(rejectedRate)}</b></span>
       </div>
     </article>`;
@@ -4754,7 +4778,7 @@ function machinePeakCardsHTML(row) {
         : "当日无有效矿机小时样本",
       hashrate: row.machine_hour_peak_hashrate_ths,
       ratio: row.machine_hour_peak_ratio_w_per_th,
-      temperature: row.machine_hour_peak_temperature_c,
+      temperature: machineTemperature(row.machine_hour_peak_temperature_c),
       rejectedRate: row.machine_hour_peak_rejected_rate,
     })}
     ${card({
@@ -4769,7 +4793,7 @@ function machinePeakCardsHTML(row) {
         : "口径：单机先按当日有效小时算术平均，再取箱内最高单机 · 当日暂无有效矿机小时样本",
       hashrate: row.machine_daily_avg_peak_hashrate_ths,
       ratio: row.machine_daily_avg_peak_ratio_w_per_th,
-      temperature: row.machine_daily_avg_peak_temperature_c,
+      temperature: machineTemperature(row.machine_daily_avg_peak_temperature_c),
       rejectedRate: row.machine_daily_avg_peak_rejected_rate,
       factPrefix: "最高功率小时 · ",
     })}
@@ -5035,6 +5059,9 @@ function detailColumnValue(row, column) {
     const text = String(raw ?? "").trim();
     return text || null;
   }
+  if (column.unit === "°C" && String(column.key).includes("temperature")) {
+    return machineTemperature(raw);
+  }
   return finite(raw) ? Number(raw) : null;
 }
 
@@ -5048,7 +5075,14 @@ function formatDetailColumnValue(row, column) {
     return powerState?.over
       ? `+${fmt(powerState.power - powerState.limit)}` : "—";
   }
-  const raw = row[column.key];
+  const raw = column.unit === "°C"
+    && String(column.key).includes("temperature")
+    ? machineTemperature(row[column.key])
+    : row[column.key];
+  if (column.unit === "°C"
+    && String(column.key).includes("temperature") && raw == null) {
+    return "—";
+  }
   if (column.type === "percent") return percent(raw);
   if (column.type === "number" && column.key.includes("power_ratio")) {
     return fmtRatio(raw);

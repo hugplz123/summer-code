@@ -450,16 +450,16 @@ def warehouse_summary_query(source_table, center_id, start_hour, end_hour,
                     WHEN avg_hashrate > 0 AND avg_power > 0
                     THEN avg_power / (avg_hashrate / 1000000000000)
                 END) AS ratio_sum,
-                MAX(CASE WHEN temperature >= -30 AND temperature <= 125
+                MAX(CASE WHEN temperature > 0 AND temperature <= 125
                     THEN temperature END) AS temperature_max_c,
-                MIN(CASE WHEN temperature >= -30 AND temperature <= 125
+                MIN(CASE WHEN temperature > 0 AND temperature <= 125
                     THEN temperature END) AS temperature_min_c,
-                AVG(CASE WHEN temperature >= -30 AND temperature <= 125
+                AVG(CASE WHEN temperature > 0 AND temperature <= 125
                     THEN temperature END) AS temperature_avg_c,
-                SUM(CASE WHEN temperature >= -30 AND temperature <= 125
+                SUM(CASE WHEN temperature > 0 AND temperature <= 125
                     THEN temperature ELSE 0 END)
                     AS temperature_sum_c,
-                SUM(CASE WHEN temperature >= -30 AND temperature <= 125
+                SUM(CASE WHEN temperature > 0 AND temperature <= 125
                     THEN 1 ELSE 0 END) AS temperature_count,
                 MAX(gmt_create) AS machine_recorded_at,
                 SUM(avg_power) / 1000 AS actual_power_kw

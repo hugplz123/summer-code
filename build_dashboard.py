@@ -24,6 +24,10 @@ DETAIL_SCHEMA_VERSION = "4.0"
 PRIVATE_FIELDS = {"mac", "source_id", "worker_location"}
 EXPECTED_HOURS_PER_DAY = 24
 DATA_TIMEZONE = "UTC+0"
+CATALOG_SCHEMA_VERSION = "3.7"
+DAY_SCHEMA_VERSION = "3.1"
+HOUR_SCHEMA_VERSION = "3.4"
+ENVIRONMENT_SCHEMA_VERSION = "1.0"
 WAREHOUSE_NUMBER = re.compile(r"^C?0*(\d+)$", re.IGNORECASE)
 WAREHOUSE_COUNT_OVERRIDES = {"nimrod02": 16}
 DEFAULT_UNIT_POWER_LIMIT_W = 4000
@@ -232,6 +236,34 @@ def load_supabase_power(path):
     return snapshot
 
 
+def load_environment_humidity(path):
+    path = Path(path)
+    if not path.exists():
+        return None
+    snapshot = load_json(path)
+    if snapshot.get("schema_version") != ENVIRONMENT_SCHEMA_VERSION:
+        raise ValueError(
+            f"Unsupported environment humidity schema in {path}"
+        )
+    for key in ("site_records", "container_records"):
+        if not isinstance(snapshot.get(key), list):
+            raise ValueError(
+                f"Environment humidity snapshot {path} has no {key}"
+            )
+    if snapshot.get("site_record_count") != len(snapshot["site_records"]):
+        raise ValueError(
+            f"Environment site_record_count does not match {path}"
+        )
+    if (
+        snapshot.get("container_record_count")
+        != len(snapshot["container_records"])
+    ):
+        raise ValueError(
+            f"Environment container_record_count does not match {path}"
+        )
+    return snapshot
+
+
 def supabase_power_dates(snapshot):
     """Return compact YYYYMMDD dates represented by meter records."""
     dates = set()
@@ -239,6 +271,17 @@ def supabase_power_dates(snapshot):
         hour = str(record.get("hour") or "")
         if len(hour) >= 8 and hour[:8].isdigit():
             dates.add(hour[:8])
+    return sorted(dates)
+
+
+def environment_snapshot_dates(snapshot):
+    """Return compact YYYYMMDD dates represented by environment records."""
+    dates = set()
+    for key in ("site_records", "container_records"):
+        for record in (snapshot or {}).get(key) or []:
+            hour = str(record.get("hour") or "")
+            if len(hour) >= 8 and hour[:8].isdigit():
+                dates.add(hour[:8])
     return sorted(dates)
 
 
@@ -312,6 +355,205 @@ def attach_supabase_power(warehouses, snapshot):
         "coverage": snapshot.get("coverage"),
     }
     return rows, metadata
+
+
+def power_data_available(row):
+    return (
+        row.get("actual_power_kw") is not None
+        or int(row.get("machine_count") or 0) > 0
+        or row.get("meter_power_kw") is not None
+    )
+
+
+def attach_environment_humidity(warehouses, rows_by_date, snapshot):
+    """Attach environment readings without changing any power coverage metric."""
+    if not snapshot:
+        return None
+
+    site_lookup = {}
+    container_lookup = {}
+    unmatched_containers = []
+    warehouses_by_site = defaultdict(list)
+    warehouse_by_key = {}
+    for warehouse in warehouses.values():
+        site_key = str(warehouse["data_center_name"]).strip().casefold()
+        warehouse_key = (
+            site_key,
+            normalize_warehouse_number(warehouse["warehouse_name"]),
+        )
+        warehouse_by_key[warehouse_key] = warehouse
+        warehouses_by_site[site_key].append(warehouse)
+
+    for record in snapshot.get("site_records") or []:
+        site_name = str(record.get("site") or "").strip()
+        key = (site_name.casefold(), int(record["hour"]))
+        if not site_name:
+            raise ValueError("Environment site record has no site")
+        if key in site_lookup:
+            raise ValueError(f"Duplicate environment site record: {key}")
+        site_lookup[key] = {
+            "temperature_c": finite_number(record.get("temperature_c")),
+            "humidity_percent": finite_number(
+                record.get("humidity_percent")
+            ),
+            "sampled_at": record.get("sampled_at"),
+        }
+
+    for record in snapshot.get("container_records") or []:
+        site_name = str(record.get("site") or "").strip()
+        warehouse_name = str(record.get("warehouse_name") or "").strip()
+        key = (
+            site_name.casefold(),
+            normalize_warehouse_number(warehouse_name),
+            int(record["hour"]),
+        )
+        if not site_name:
+            raise ValueError("Environment container record has no site")
+        if key in container_lookup:
+            raise ValueError(
+                f"Duplicate environment container record: {key}"
+            )
+        container_lookup[key] = {
+            "temperature_c": finite_number(record.get("temperature_c")),
+            "humidity_percent": finite_number(
+                record.get("humidity_percent")
+            ),
+            "sampled_at": record.get("sampled_at"),
+        }
+        if (key[0], key[1]) not in warehouse_by_key:
+            unmatched_containers.append({
+                "site": site_name,
+                "warehouse_name": warehouse_name,
+                "hour": key[2],
+            })
+
+    rows_by_key = {
+        (row["data_center_id"], row["hour"], row["warehouse_id"]): row
+        for rows in rows_by_date.values() for row in rows
+    }
+    hours_by_site = defaultdict(set)
+    for site_key, hour in site_lookup:
+        hours_by_site[site_key].add(hour)
+    for site_key, _, hour in container_lookup:
+        hours_by_site[site_key].add(hour)
+
+    matched_existing = 0
+    created_rows = 0
+    for site_key, site_hours in sorted(hours_by_site.items()):
+        site_warehouses = warehouses_by_site.get(site_key, [])
+        if not site_warehouses:
+            continue
+        for hour in sorted(site_hours):
+            site_environment = site_lookup.get((site_key, hour))
+            for warehouse in site_warehouses:
+                warehouse_number = normalize_warehouse_number(
+                    warehouse["warehouse_name"]
+                )
+                container_environment = container_lookup.get(
+                    (site_key, warehouse_number, hour)
+                )
+                site_has_value = bool(
+                    site_environment
+                    and (
+                        site_environment["temperature_c"] is not None
+                        or site_environment["humidity_percent"] is not None
+                    )
+                )
+                container_has_value = bool(
+                    container_environment
+                    and (
+                        container_environment["temperature_c"] is not None
+                        or container_environment["humidity_percent"] is not None
+                    )
+                )
+                if not site_has_value and not container_has_value:
+                    continue
+
+                row_key = (
+                    warehouse["data_center_id"],
+                    hour,
+                    warehouse["warehouse_id"],
+                )
+                row = rows_by_key.get(row_key)
+                date = str(hour)[:8]
+                if row is None:
+                    row = {
+                        "data_center_id": warehouse["data_center_id"],
+                        "data_center_name": warehouse["data_center_name"],
+                        "warehouse_id": warehouse["warehouse_id"],
+                        "warehouse_name": warehouse["warehouse_name"],
+                        "hour": hour,
+                        "theoretical_power_kw": warehouse[
+                            "theoretical_power_kw"
+                        ],
+                        "actual_power_kw": None,
+                        "machine_count": 0,
+                        "template_count": 0,
+                        "model_count": 0,
+                        "work_mode_count": 0,
+                        "power_ratio_sample_count": 0,
+                        "power_ratio_overall_w_per_th": None,
+                        "meter_power_kw": None,
+                        "meter_data_available": False,
+                        "machine_data_available": False,
+                        "power_data_available": False,
+                    }
+                    rows_by_date[date].append(row)
+                    rows_by_key[row_key] = row
+                    created_rows += 1
+                else:
+                    matched_existing += 1
+
+                row.update({
+                    "site_environment_temperature_c": (
+                        site_environment["temperature_c"]
+                        if site_environment else None
+                    ),
+                    "site_environment_humidity_percent": (
+                        site_environment["humidity_percent"]
+                        if site_environment else None
+                    ),
+                    "site_environment_sampled_at": (
+                        site_environment["sampled_at"]
+                        if site_environment else None
+                    ),
+                    "container_environment_temperature_c": (
+                        container_environment["temperature_c"]
+                        if container_environment else None
+                    ),
+                    "container_environment_humidity_percent": (
+                        container_environment["humidity_percent"]
+                        if container_environment else None
+                    ),
+                    "container_environment_sampled_at": (
+                        container_environment["sampled_at"]
+                        if container_environment else None
+                    ),
+                    "site_environment_data_available": site_has_value,
+                    "container_environment_data_available": (
+                        container_has_value
+                    ),
+                    "environment_data_available": True,
+                })
+
+    return {
+        "schema_version": snapshot["schema_version"],
+        "source": snapshot.get("source"),
+        "table": snapshot.get("table"),
+        "timezone": snapshot.get("timezone", DATA_TIMEZONE),
+        "sampling": snapshot.get("sampling"),
+        "synced_at": snapshot.get("synced_at"),
+        "date_range": snapshot.get("date_range"),
+        "raw_record_count": snapshot.get("raw_record_count"),
+        "site_record_count": snapshot.get("site_record_count"),
+        "container_record_count": snapshot.get("container_record_count"),
+        "invalid_record_count": snapshot.get("invalid_record_count", 0),
+        "matched_existing_rows": matched_existing,
+        "created_environment_only_rows": created_rows,
+        "unmatched_container_records": len(unmatched_containers),
+        "unmatched_container_samples": unmatched_containers[:25],
+        "coverage": snapshot.get("coverage"),
+    }
 
 
 def attach_lark_power(warehouses, snapshots):
@@ -504,6 +746,12 @@ def finite_number(value):
     return number if math.isfinite(number) else None
 
 
+def machine_temperature_c(value):
+    """Return a valid miner temperature; zero is an uncollected placeholder."""
+    number = finite_number(value)
+    return number if number is not None and 0 < number <= 125 else None
+
+
 def machine_power_stats(machine_rows):
     """Build warehouse-day power statistics from unique machine-hour samples."""
     samples_by_hour = {}
@@ -563,7 +811,7 @@ def machine_power_stats(machine_rows):
             "machine_hour_peak_ratio_w_per_th": finite_number(
                 peak_row.get("power_ratio_w_per_th")
             ),
-            "machine_hour_peak_temperature_c": finite_number(
+            "machine_hour_peak_temperature_c": machine_temperature_c(
                 peak_row.get("temperature_c")
             ),
             "machine_hour_peak_rejected_rate": finite_number(
@@ -583,7 +831,7 @@ def machine_power_stats(machine_rows):
             "machine_daily_avg_peak_ratio_w_per_th": finite_number(
                 daily_row.get("power_ratio_w_per_th")
             ),
-            "machine_daily_avg_peak_temperature_c": finite_number(
+            "machine_daily_avg_peak_temperature_c": machine_temperature_c(
                 daily_row.get("temperature_c")
             ),
             "machine_daily_avg_peak_rejected_rate": finite_number(
@@ -599,18 +847,37 @@ def daily_totals(
     site_id, site_name, date, rows, warehouse_count, site_warehouses,
     meter_rows=None,
 ):
+    power_rows = [
+        row for row in rows if power_data_available(row)
+    ]
     machine_rows = [
         row for row in rows
         if row.get("actual_power_kw") is not None
         or int(row.get("machine_count") or 0) > 0
     ]
-    valid_power = numeric_sum(rows, "power_ratio_valid_power_sum_w")
-    valid_hashrate = numeric_sum(rows, "power_ratio_valid_hashrate_sum_ths")
+    machine_temperatures_by_hour = defaultdict(list)
+    for row in machine_rows:
+        temperature = machine_temperature_c(row.get("temperature_avg_c"))
+        if temperature is not None:
+            machine_temperatures_by_hour[int(row["hour"])].append(
+                temperature
+            )
+    machine_temperature_hourly_averages = [
+        sum(values) / len(values)
+        for values in machine_temperatures_by_hour.values()
+        if values
+    ]
+    valid_power = numeric_sum(
+        machine_rows, "power_ratio_valid_power_sum_w"
+    )
+    valid_hashrate = numeric_sum(
+        machine_rows, "power_ratio_valid_hashrate_sum_ths"
+    )
     configured_theoretical_power = sum(
         float(warehouse["theoretical_power_kw"])
         for warehouse in site_warehouses
     )
-    hours = sorted({int(row["hour"]) for row in rows})
+    hours = sorted({int(row["hour"]) for row in power_rows})
     machine_hours = sorted({int(row["hour"]) for row in machine_rows})
     warehouse_hours = defaultdict(set)
     for row in machine_rows:
@@ -643,6 +910,61 @@ def daily_totals(
         numeric_sum(machine_rows, "actual_power_kw")
         if machine_rows else None
     )
+    environment_hours = sorted({
+        int(row["hour"]) for row in rows
+        if row.get("environment_data_available")
+    })
+    site_temperature_by_hour = {}
+    site_humidity_by_hour = {}
+    container_temperatures_by_hour = defaultdict(list)
+    container_humidities_by_hour = defaultdict(list)
+    for row in rows:
+        hour = int(row["hour"])
+        site_temperature = finite_number(
+            row.get("site_environment_temperature_c")
+        )
+        site_humidity = finite_number(
+            row.get("site_environment_humidity_percent")
+        )
+        if site_temperature is not None:
+            site_temperature_by_hour.setdefault(hour, site_temperature)
+        if site_humidity is not None:
+            site_humidity_by_hour.setdefault(hour, site_humidity)
+        container_temperature = finite_number(
+            row.get("container_environment_temperature_c")
+        )
+        container_humidity = finite_number(
+            row.get("container_environment_humidity_percent")
+        )
+        if container_temperature is not None:
+            container_temperatures_by_hour[hour].append(
+                container_temperature
+            )
+        if container_humidity is not None:
+            container_humidities_by_hour[hour].append(container_humidity)
+
+    def hourly_average(values_by_hour):
+        if not values_by_hour:
+            return None
+        values = []
+        for items in values_by_hour.values():
+            if isinstance(items, (list, tuple, set)):
+                if items:
+                    values.append(sum(items) / len(items))
+            elif items is not None:
+                values.append(items)
+        return sum(values) / len(values) if values else None
+
+    container_temperature_values = [
+        value
+        for values in container_temperatures_by_hour.values()
+        for value in values
+    ]
+    container_humidity_values = [
+        value
+        for values in container_humidities_by_hour.values()
+        for value in values
+    ]
     return {
         "data_center_id": site_id,
         "data_center_name": site_name,
@@ -660,8 +982,10 @@ def daily_totals(
             len(hours) == EXPECTED_HOURS_PER_DAY
             and complete_warehouse_count == warehouse_count
         ),
-        "warehouse_rows": len(rows),
-        "warehouses_with_data": len({row["warehouse_id"] for row in rows}),
+        "warehouse_rows": len(power_rows),
+        "warehouses_with_data": len({
+            row["warehouse_id"] for row in power_rows
+        }),
         "machine_warehouses_with_data": len({
             row["warehouse_id"] for row in machine_rows
         }),
@@ -679,9 +1003,9 @@ def daily_totals(
             if warehouse_hour_counts else None
         ),
         "warehouse_hour_counts": warehouse_hour_counts,
-        "machine_count": int(numeric_sum(rows, "machine_count")),
+        "machine_count": int(numeric_sum(machine_rows, "machine_count")),
         "power_ratio_sample_count": int(
-            numeric_sum(rows, "power_ratio_sample_count")
+            numeric_sum(machine_rows, "power_ratio_sample_count")
         ),
         "actual_power_kw": actual_power,
         "meter_hour_sum_kw": meter_power if meter_rows else None,
@@ -693,11 +1017,40 @@ def daily_totals(
         "meter_total_warehouses": warehouse_count,
         "theoretical_power_kw": configured_theoretical_power,
         "configured_theoretical_power_kw": configured_theoretical_power,
-        "available_capacity_kw": numeric_sum(rows, "available_capacity_kw"),
+        "available_capacity_kw": numeric_sum(
+            machine_rows, "available_capacity_kw"
+        ),
         "power_ratio_valid_power_sum_w": valid_power,
         "power_ratio_valid_hashrate_sum_ths": valid_hashrate,
         "power_ratio_overall_w_per_th": (
             valid_power / valid_hashrate if valid_hashrate > 0 else None
+        ),
+        "environment_hours": environment_hours,
+        "environment_hours_with_data": len(environment_hours),
+        "site_environment_temperature_avg_c": hourly_average(
+            site_temperature_by_hour
+        ),
+        "site_environment_humidity_avg_percent": hourly_average(
+            site_humidity_by_hour
+        ),
+        "container_environment_temperature_avg_c": hourly_average(
+            container_temperatures_by_hour
+        ),
+        "container_environment_temperature_min_c": (
+            min(container_temperature_values)
+            if container_temperature_values else None
+        ),
+        "container_environment_temperature_max_c": (
+            max(container_temperature_values)
+            if container_temperature_values else None
+        ),
+        "container_environment_humidity_avg_percent": hourly_average(
+            container_humidities_by_hour
+        ),
+        "machine_temperature_avg_c": (
+            sum(machine_temperature_hourly_averages)
+            / len(machine_temperature_hourly_averages)
+            if machine_temperature_hourly_averages else None
         ),
     }
 
@@ -726,6 +1079,53 @@ def hourly_summaries(rows, meter_rows=None, warehouse_count=None):
         valid_hashrate = numeric_sum(
             machine_rows, "power_ratio_valid_hashrate_sum_ths"
         )
+        site_temperatures = [
+            value for value in (
+                finite_number(row.get("site_environment_temperature_c"))
+                for row in hour_rows
+            )
+            if value is not None
+        ]
+        site_humidities = [
+            value for value in (
+                finite_number(row.get("site_environment_humidity_percent"))
+                for row in hour_rows
+            )
+            if value is not None
+        ]
+        container_temperatures = [
+            value for value in (
+                finite_number(row.get("container_environment_temperature_c"))
+                for row in hour_rows
+            )
+            if value is not None
+        ]
+        container_humidities = [
+            value for value in (
+                finite_number(
+                    row.get("container_environment_humidity_percent")
+                )
+                for row in hour_rows
+            )
+            if value is not None
+        ]
+        machine_temperatures = [
+            value for value in (
+                machine_temperature_c(row.get("temperature_avg_c"))
+                for row in machine_rows
+            )
+            if value is not None
+        ]
+        site_sample_times = sorted({
+            str(row["site_environment_sampled_at"])
+            for row in hour_rows
+            if row.get("site_environment_sampled_at")
+        })
+        container_sample_times = sorted({
+            str(row["container_environment_sampled_at"])
+            for row in hour_rows
+            if row.get("container_environment_sampled_at")
+        })
         summaries.append({
             "hour": hour,
             "warehouse_count": len({
@@ -757,6 +1157,44 @@ def hourly_summaries(rows, meter_rows=None, warehouse_count=None):
             "power_ratio_valid_hashrate_sum_ths": valid_hashrate,
             "power_ratio_overall_w_per_th": (
                 valid_power / valid_hashrate if valid_hashrate > 0 else None
+            ),
+            "environment_data_available": bool(
+                site_temperatures or site_humidities
+                or container_temperatures or container_humidities
+            ),
+            "site_environment_temperature_c": (
+                sum(site_temperatures) / len(site_temperatures)
+                if site_temperatures else None
+            ),
+            "site_environment_humidity_percent": (
+                sum(site_humidities) / len(site_humidities)
+                if site_humidities else None
+            ),
+            "site_environment_sample_count": len(site_temperatures),
+            "site_environment_sampled_at": (
+                site_sample_times[-1] if site_sample_times else None
+            ),
+            "container_environment_temperature_c": (
+                sum(container_temperatures) / len(container_temperatures)
+                if container_temperatures else None
+            ),
+            "container_environment_humidity_percent": (
+                sum(container_humidities) / len(container_humidities)
+                if container_humidities else None
+            ),
+            "container_environment_sample_count": len(
+                container_temperatures
+            ),
+            "container_environment_sampled_at": (
+                container_sample_times[-1]
+                if container_sample_times else None
+            ),
+            "machine_temperature_c": (
+                sum(machine_temperatures) / len(machine_temperatures)
+                if machine_temperatures else None
+            ),
+            "machine_temperature_sample_count": len(
+                machine_temperatures
             ),
         })
     return summaries
@@ -814,7 +1252,8 @@ def remove_children(directory, keep):
 
 def build(summary_root, destination, days=7, end_date=None, detail_root=None,
           detail_date=None, lark_power_path=None, lark_history_dir=None,
-          theoretical_power_path=None, supabase_power_path=None):
+          theoretical_power_path=None, supabase_power_path=None,
+          environment_humidity_path=None):
     """Build all static assets. Raises if discovery or validation fails."""
     summary_root = Path(summary_root)
     destination = Path(destination)
@@ -846,11 +1285,20 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
         else destination / "data" / "supabase_power.json"
     )
     supabase_snapshot = load_supabase_power(supabase_power_path)
+    environment_humidity_path = (
+        Path(environment_humidity_path) if environment_humidity_path
+        else destination / "data" / "environment_humidity.json"
+    )
+    environment_snapshot = load_environment_humidity(
+        environment_humidity_path
+    )
     summary_dates, selected = discover_summary_sources(
         summary_root, days=None, end_date=end_date
     )
     dates = sorted(
-        set(summary_dates) | set(supabase_power_dates(supabase_snapshot))
+        set(summary_dates)
+        | set(supabase_power_dates(supabase_snapshot))
+        | set(environment_snapshot_dates(environment_snapshot))
     )
     if end_date:
         end_date_key = str(end_date).replace("-", "")
@@ -1075,6 +1523,21 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
     if len(row_keys) != len(all_rows):
         raise ValueError("Duplicate warehouse-hour rows after meter merge")
 
+    environment_metadata = attach_environment_humidity(
+        warehouses, rows_by_date, environment_snapshot
+    )
+    all_rows = [row for rows in rows_by_date.values() for row in rows]
+    for row in all_rows:
+        row["power_data_available"] = power_data_available(row)
+    row_keys = {
+        (row["data_center_id"], row["hour"], row["warehouse_id"])
+        for row in all_rows
+    }
+    if len(row_keys) != len(all_rows):
+        raise ValueError(
+            "Duplicate warehouse-hour rows after environment merge"
+        )
+
     data_dir = destination / "data"
     days_dir = data_dir / "days"
     hours_dir = data_dir / "hours"
@@ -1087,6 +1550,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
         {
             "catalog.json", "days", "hours", "details", "lark_power.json",
             "lark_power_history", "model_levels.json", "supabase_power.json",
+            "environment_humidity.json",
         },
     )
 
@@ -1094,7 +1558,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
     hour_files = set()
     for date, rows in rows_by_date.items():
         date_payload = {
-            "schema_version": "3.0",
+            "schema_version": DAY_SCHEMA_VERSION,
             "date": iso_date(date),
             "timezone": DATA_TIMEZONE,
             "warehouse_rows": sorted(
@@ -1116,7 +1580,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
             rows_by_site[row["data_center_id"]].append(row)
         for center_id, site_rows in rows_by_site.items():
             site_payload = {
-                "schema_version": "3.0",
+                "schema_version": DAY_SCHEMA_VERSION,
                 "date": iso_date(date),
                 "timezone": DATA_TIMEZONE,
                 "warehouse_rows": sorted(
@@ -1147,7 +1611,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
             compact_date = iso_date(date).replace("-", "")
             for hour, hour_rows in sorted(rows_by_hour.items()):
                 hour_payload = {
-                    "schema_version": "3.3",
+                    "schema_version": HOUR_SCHEMA_VERSION,
                     "date": iso_date(date),
                     "hour": hour,
                     "timezone": DATA_TIMEZONE,
@@ -1170,7 +1634,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
         date = str(hour)[:8]
         bundle = bundles[(center_id, date, warehouse_id)]
         bundle.update({
-            "schema_version": "3.0",
+            "schema_version": DETAIL_SCHEMA_VERSION,
             "data_center_id": center_id,
             "data_center_name": site_names[center_id],
             "date": iso_date(date),
@@ -1239,6 +1703,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
         site_dates = []
         site_daily = []
         hours_by_date = {}
+        display_hours_by_date = {}
         machine_hours_by_date = {}
         meter_hours_by_date = {}
         meter_warehouse_hours_by_date = {}
@@ -1273,8 +1738,17 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
                     meter_warehouse_hours.items()
                 )
             }
-            hours = sorted({row["hour"] for row in rows})
+            hours = sorted({
+                row["hour"] for row in rows
+                if power_data_available(row)
+            })
+            display_hours = sorted({
+                row["hour"] for row in rows
+                if power_data_available(row)
+                or row.get("environment_data_available")
+            })
             hours_by_date[iso_date(date)] = hours
+            display_hours_by_date[iso_date(date)] = display_hours
             machine_hours_by_date[iso_date(date)] = sorted({
                 row["hour"] for row in machine_rows
             })
@@ -1303,6 +1777,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
             "warehouses_with_data": len({
                 row["warehouse_id"] for row in all_rows
                 if row["data_center_id"] == center_id
+                and power_data_available(row)
             }),
             "machine_warehouses_with_data": len({
                 row["warehouse_id"] for row in all_rows
@@ -1315,6 +1790,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
             }),
             "available_dates": site_dates,
             "hours_by_date": hours_by_date,
+            "display_hours_by_date": display_hours_by_date,
             "machine_hours_by_date": machine_hours_by_date,
             "meter_hours_by_date": meter_hours_by_date,
             "meter_warehouse_hours_by_date": meter_warehouse_hours_by_date,
@@ -1324,7 +1800,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
         })
 
     catalog = {
-        "schema_version": "3.6",
+        "schema_version": CATALOG_SCHEMA_VERSION,
         "purpose": "rolling_public_multisite_warehouse_hourly_dashboard",
         "timezone": DATA_TIMEZONE,
         "data_version": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -1342,9 +1818,14 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
             *selected.values(),
             *detail_sources.values(),
             *([supabase_power_path] if supabase_power_path.exists() else []),
+            *(
+                [environment_humidity_path]
+                if environment_humidity_path.exists() else []
+            ),
         ]),
         "lark_power": lark_metadata,
         "supabase_power": meter_metadata,
+        "environment_humidity": environment_metadata,
         "sites": site_rows,
         "warehouses": sorted(
             warehouses.values(),
@@ -1443,6 +1924,14 @@ def main():
             "DESTINATION/data/supabase_power.json"
         ),
     )
+    parser.add_argument(
+        "--environment-humidity",
+        type=Path,
+        help=(
+            "Environment humidity snapshot; defaults to "
+            "DESTINATION/data/environment_humidity.json"
+        ),
+    )
     args = parser.parse_args()
     build(
         args.summary_root,
@@ -1455,6 +1944,7 @@ def main():
         lark_history_dir=args.lark_history_dir,
         theoretical_power_path=args.theoretical_power,
         supabase_power_path=args.supabase_power,
+        environment_humidity_path=args.environment_humidity,
     )
 
 
