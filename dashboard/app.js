@@ -187,6 +187,9 @@ let distributionWarehouseId = null;
 let powerLimitFilter = "all", detailPowerLimitW = null;
 let meterTrendState = null;
 let meterTrendRequestVersion = 0;
+let warehouseEnvironmentState = null;
+let warehouseEnvironmentMeasure = "temperature";
+let warehouseEnvironmentRequestVersion = 0;
 let detailDragState = null;
 const hourCache = new Map();
 const dayTrendCache = new Map();
@@ -201,8 +204,30 @@ function iconize() {
   if (window.lucide) window.lucide.createIcons();
 }
 
+function calculationScopeHTML(text) {
+  return `<span class="calculation-scope"><b>口径</b><span>${esc(text)}</span></span>`;
+}
+
+function calculationTextHTML(text) {
+  const value = String(text ?? "");
+  return value.startsWith("口径：")
+    ? calculationScopeHTML(value.slice(3))
+    : esc(value);
+}
+
+function metricNoteHTML(note, className = "metric-note") {
+  const text = String(note ?? "");
+  return `<div class="${className}${text.startsWith("口径：") ? " has-scope" : ""}">${calculationTextHTML(text)}</div>`;
+}
+
+function calculationContextHTML(scope, detail = "") {
+  return `<span class="calculation-context">${
+    scope ? calculationScopeHTML(scope) : ""
+  }${detail ? `<span class="calculation-context-detail">${esc(detail)}</span>` : ""}</span>`;
+}
+
 function metric(label, value, unit, note = "") {
-  return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}<span class="unit">${esc(unit)}</span></div><div class="metric-note">${esc(note)}</div></div>`;
+  return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}<span class="unit">${esc(unit)}</span></div>${metricNoteHTML(note)}</div>`;
 }
 
 function overviewMetric(label, value, unit, comparison, options = {}) {
@@ -219,10 +244,14 @@ function overviewMetric(label, value, unit, comparison, options = {}) {
 }
 
 function overviewSupportMetric(label, value, unit, note, key) {
+  const noteText = String(note ?? "");
+  const noteHTML = noteText.startsWith("口径：")
+    ? calculationScopeHTML(noteText.slice(3))
+    : esc(noteText);
   return `<div class="overview-support-item" data-metric="${esc(key)}">
     <span>${esc(label)}</span>
     <strong>${esc(value)}<small>${esc(unit)}</small></strong>
-    <em>${esc(note)}</em>
+    <em>${noteHTML}</em>
   </div>`;
 }
 
@@ -1204,23 +1233,23 @@ function machinePowerHTML(row) {
       label: "矿箱内矿机当日平均功率峰值",
       value: row.machine_daily_avg_peak_power_w,
       note: finite(row.machine_daily_avg_peak_power_w)
-        ? `按有效 ${row.machine_daily_avg_peak_valid_hours ?? "—"} 小时平均 · 最高功率小时 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
-        : "当日暂无有效矿机小时样本",
+        ? `口径：单机先按有效 ${row.machine_daily_avg_peak_valid_hours ?? "—"} 小时算术平均，再取箱内最高单机 · 最高功率小时 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
+        : "口径：单机先按当日有效小时算术平均，再取箱内最高单机 · 当日暂无有效矿机小时样本",
     },
     {
       key: "warehouse-machine-average",
-      label: "矿箱内矿机平均功率",
+      label: "矿箱内矿机小时平均功率",
       value: row.warehouse_machine_avg_power_w,
       note: finite(row.machine_hour_sample_count)
-        ? `按 ${fmt(row.machine_hour_sample_count, 0)} 个矿机小时样本平均`
-        : "当日无矿机小时样本",
+        ? `口径：本小时有效矿机功耗样本算术平均 · 样本 ${fmt(row.machine_hour_sample_count, 0)} 个`
+        : "口径：该小时箱内有效矿机功耗样本算术平均 · 当日无矿机小时样本",
     },
   ];
   return `<div class="machine-power-metrics" aria-label="矿机功率指标">
     ${metrics.map(item => `<div class="machine-power-metric" data-machine-power="${item.key}">
       <span>${esc(item.label)}</span>
       <strong>${fmt(item.value)}<small>W</small></strong>
-      <em title="${esc(item.note)}">${esc(item.note)}</em>
+      <div class="machine-power-note" title="${esc(item.note)}">${calculationTextHTML(item.note)}</div>
     </div>`).join("")}
   </div>`;
 }
@@ -1302,13 +1331,15 @@ function environmentReadingsHTML(row) {
     ? timestampLabel(row.container_environment_sampled_at) : "未记录";
   return `<div class="environment-readings">
     <div class="environment-reading">
-      <span>场地环境温湿度</span>
+      <span>场地环境小时采样温湿度</span>
+      <small>该小时唯一场地采样值</small>
       <strong>${fmt(row.site_environment_temperature_c)} °C</strong>
       <em>${fmt(row.site_environment_humidity_percent)}%</em>
       <time>采样 ${esc(siteSample)}</time>
     </div>
     <div class="environment-reading">
-      <span>矿箱环境温湿度</span>
+      <span>矿箱环境小时采样温湿度</span>
+      <small>该小时矿箱原始采样值</small>
       <strong>${fmt(row.container_environment_temperature_c)} °C</strong>
       <em>${fmt(row.container_environment_humidity_percent)}%</em>
       <time>采样 ${esc(containerSample)}</time>
@@ -1581,7 +1612,8 @@ function render() {
       )}
       ${overviewSupportMetric(
         "场地小时整体功耗比", fmtRatio(ratio(currentRows)), "W/TH",
-        `${fmt(machineCount, 0)} 台 · 有效样本 ${validSamples}`, "ratio",
+        `口径：当前小时有效矿机功耗汇总 ÷ 有效算力汇总 · ${fmt(machineCount, 0)} 台 · 有效样本 ${validSamples}`,
+        "ratio",
       )}
     </div>`;
 
@@ -1713,6 +1745,70 @@ function dailySeries() {
   });
 }
 
+function hourlyFallbackSummary(rows) {
+  const machineRows = rows.filter(row =>
+    finite(row.actual_power_kw) || Number(row.machine_count) > 0
+  );
+  const averageField = (sourceRows, key) => {
+    const values = sourceRows
+      .map(row => Number(row[key]))
+      .filter(Number.isFinite);
+    return values.length
+      ? values.reduce((total, value) => total + value, 0) / values.length
+      : null;
+  };
+  const validPower = finiteSum(
+    machineRows,
+    "power_ratio_valid_power_sum_w",
+  );
+  const validHashrate = finiteSum(
+    machineRows,
+    "power_ratio_valid_hashrate_sum_ths",
+  );
+  const siteEnvironmentTemperature = averageField(
+    rows,
+    "site_environment_temperature_c",
+  );
+  const siteEnvironmentHumidity = averageField(
+    rows,
+    "site_environment_humidity_percent",
+  );
+  const containerEnvironmentTemperature = averageField(
+    rows,
+    "container_environment_temperature_c",
+  );
+  const containerEnvironmentHumidity = averageField(
+    rows,
+    "container_environment_humidity_percent",
+  );
+  return {
+    actual_power_kw: machineRows.length
+      ? finiteSum(machineRows, "actual_power_kw") : null,
+    meter_hour_sum_kw: finiteSum(rows, "meter_power_kw"),
+    power_ratio_overall_w_per_th: validHashrate > 0
+      ? validPower / validHashrate : null,
+    machine_count: machineRows.reduce(
+      (total, row) => total + (Number(row.machine_count) || 0),
+      0,
+    ),
+    power_ratio_sample_count: machineRows.reduce(
+      (total, row) => total + (Number(row.power_ratio_sample_count) || 0),
+      0,
+    ),
+    site_environment_temperature_c: siteEnvironmentTemperature,
+    site_environment_humidity_percent: siteEnvironmentHumidity,
+    container_environment_temperature_c: containerEnvironmentTemperature,
+    container_environment_humidity_percent: containerEnvironmentHumidity,
+    machine_temperature_c: averageField(machineRows, "temperature_avg_c"),
+    environment_data_available: [
+      siteEnvironmentTemperature,
+      siteEnvironmentHumidity,
+      containerEnvironmentTemperature,
+      containerEnvironmentHumidity,
+    ].some(value => value != null),
+  };
+}
+
 function hourlySeries() {
   const site = currentSite();
   const daily = dailyFor(selectedDate);
@@ -1724,6 +1820,12 @@ function hourlySeries() {
   const summaries = new Map(
     (dayData.hourly_summary || []).map(item => [Number(item.hour), item]),
   );
+  const rowsByHour = new Map();
+  for (const row of dayData.warehouse_rows || []) {
+    const hour = Number(row.hour);
+    if (!rowsByHour.has(hour)) rowsByHour.set(hour, []);
+    rowsByHour.get(hour).push(row);
+  }
   const meterPeakPower = finite(daily?.meter_hour_peak_kw)
     ? Number(daily.meter_hour_peak_kw) : null;
   const meterPeakHour = finite(daily?.meter_hour_peak_hour)
@@ -1731,34 +1833,48 @@ function hourlySeries() {
   return Array.from({ length: expectedHoursPerDay }, (_, index) => {
     const hour = Number(`${compactDate(selectedDate)}${String(index).padStart(2, "0")}`);
     const summary = summaries.get(hour);
+    const hourRows = rowsByHour.get(hour) || [];
+    const fallback = hourlyFallbackSummary(hourRows);
     const hasPower = powerHours.has(hour);
     return {
       key: String(hour),
       label: localHourClockLabel(hour),
       periodLabel: hourLabel(hour),
-      ratio: summary?.power_ratio_overall_w_per_th ?? null,
-      actualPower: hasPower ? summary?.actual_power_kw ?? null : null,
-      meterPower: summary?.meter_hour_sum_kw ?? null,
+      ratio: summary?.power_ratio_overall_w_per_th
+        ?? fallback.power_ratio_overall_w_per_th,
+      actualPower: hasPower
+        ? summary?.actual_power_kw ?? fallback.actual_power_kw
+        : null,
+      meterPower: summary?.meter_hour_sum_kw
+        ?? fallback.meter_hour_sum_kw,
       meterPeakPower,
       meterPeakHour,
       siteEnvironmentTemperature:
-        summary?.site_environment_temperature_c ?? null,
+        summary?.site_environment_temperature_c
+          ?? fallback.site_environment_temperature_c,
       siteEnvironmentHumidity:
-        summary?.site_environment_humidity_percent ?? null,
+        summary?.site_environment_humidity_percent
+          ?? fallback.site_environment_humidity_percent,
       containerEnvironmentTemperature:
-        summary?.container_environment_temperature_c ?? null,
+        summary?.container_environment_temperature_c
+          ?? fallback.container_environment_temperature_c,
       containerEnvironmentHumidity:
-        summary?.container_environment_humidity_percent ?? null,
-      machineTemperature: summary?.machine_temperature_c ?? null,
+        summary?.container_environment_humidity_percent
+          ?? fallback.container_environment_humidity_percent,
+      machineTemperature: summary?.machine_temperature_c
+        ?? fallback.machine_temperature_c,
       environmentAvailable: Boolean(
-        summary?.environment_data_available,
+        summary?.environment_data_available
+          ?? fallback.environment_data_available,
       ),
       powerAvailable: hasPower,
       theoreticalPower: theoryPower,
       runningPower: lark.available ? lark.runningPower : null,
       detail: {
-        machine_count: summary?.machine_count ?? null,
-        power_ratio_sample_count: summary?.power_ratio_sample_count ?? null,
+        machine_count: summary?.machine_count
+          ?? fallback.machine_count,
+        power_ratio_sample_count: summary?.power_ratio_sample_count
+          ?? fallback.power_ratio_sample_count,
       },
       missing: !hasPower,
     };
@@ -2075,9 +2191,17 @@ function renderTrend() {
     const averageLabel = trendMode === "daily"
       ? `近 7 天逐日功耗比均值${incompleteDays ? "（含不完整日）" : ""}`
       : "当日矿箱整体功耗比均值";
-    const averageContext = trendMode === "daily"
-      ? "按有效日期等权平均"
-      : "按当日有效小时样本汇总";
+    const averageContext = calculationScopeHTML(
+      trendMode === "daily"
+        ? "各有效日整体功耗比等权平均"
+        : "各有效小时整体功耗比等权平均",
+    );
+    const selectedContext = calculationContextHTML(
+      trendMode === "daily"
+        ? "当日全部有效矿机小时样本功耗加权"
+        : "该小时有效矿机功耗汇总 ÷ 有效算力汇总",
+      `${selected?.label || ""}${selectedCoverage}`,
+    );
     $("trend-summary").innerHTML = `
       <div class="trend-stat">
         <span class="trend-stat-label">${currentLabel}矿箱整体功耗比</span>
@@ -2085,7 +2209,7 @@ function renderTrend() {
           <span class="trend-stat-value">${fmtRatio(selected?.ratio)}</span>
           <span class="trend-stat-unit">W/TH</span>
         </span>
-        <span class="trend-stat-context">${esc(selected?.label || "")}${esc(selectedCoverage)}</span>
+        <span class="trend-stat-context">${selectedContext}</span>
       </div>
       <div class="trend-stat">
         <span class="trend-stat-label">${averageLabel}</span>
@@ -2100,6 +2224,9 @@ function renderTrend() {
     const periodText = dailyMode
       ? `${selected?.label || ""} · 当日有效小时等权平均`
       : hourLabel(Number(selected?.key));
+    const scope = dailyMode
+      ? "各有效小时矿机温度等权平均"
+      : "该小时箱内有效矿机温度算术平均";
     $("trend-summary").innerHTML = `
       <div class="trend-stat">
         <span class="trend-stat-label">矿机温度</span>
@@ -2107,7 +2234,7 @@ function renderTrend() {
           <span class="trend-stat-value">${fmt(selected?.machineTemperature)}</span>
           <span class="trend-stat-unit">°C</span>
         </span>
-        <span class="trend-stat-context">${dailyMode ? "矿机小时温度等权平均" : "当前小时矿箱内矿机温度平均"} · ${esc(periodText)}</span>
+        <span class="trend-stat-context">${calculationContextHTML(scope, periodText)}</span>
       </div>`;
   }
   else if (environmentTemperatureMode) {
@@ -2121,7 +2248,10 @@ function renderTrend() {
           <span class="trend-stat-value">${fmt(selected?.siteEnvironmentTemperature)}</span>
           <span class="trend-stat-unit">°C</span>
         </span>
-        <span class="trend-stat-context">${esc(periodText)}</span>
+        <span class="trend-stat-context">${calculationContextHTML(
+          "该 UTC 小时场地环境原始采样值",
+          periodText,
+        )}</span>
       </div>
       <div class="trend-stat">
         <span class="trend-stat-label">矿箱环境温度</span>
@@ -2129,7 +2259,10 @@ function renderTrend() {
           <span class="trend-stat-value">${fmt(selected?.containerEnvironmentTemperature)}</span>
           <span class="trend-stat-unit">°C</span>
         </span>
-        <span class="trend-stat-context">${esc(periodText)}</span>
+        <span class="trend-stat-context">${calculationContextHTML(
+          "该 UTC 小时矿箱环境原始采样值",
+          periodText,
+        )}</span>
       </div>`;
   }
   else {
@@ -2139,7 +2272,9 @@ function renderTrend() {
     const periodText = dailyMode
       ? `${selected?.label || ""} · 当日有效小时平均`
       : hourLabel(Number(selected?.key));
-    const actualContext = dailyMode ? "当日有效小时平均" : "矿机小时平均功耗汇总";
+    const actualContext = dailyMode
+      ? calculationScopeHTML("当日有效小时矿箱功率算术平均")
+      : calculationScopeHTML("该小时各矿机小时平均功耗按矿箱汇总");
     const peakHourText = finite(selected?.meterPeakHour)
       ? `峰值 ${hourOnlyLabel(Number(selected.meterPeakHour))}`
       : "峰值小时未记录";
@@ -2150,7 +2285,9 @@ function renderTrend() {
           <span class="trend-stat-value">${fmt(selected?.meterPower)}</span>
           <span class="trend-stat-unit">kW</span>
         </span>
-        <span class="trend-stat-context">${esc(periodText)}</span>
+        <span class="trend-stat-context">${dailyMode
+          ? calculationContextHTML("当日有效小时电表功率算术平均", periodText)
+          : esc(periodText)}</span>
       </div>
       <div class="trend-stat">
         <span class="trend-stat-label">${peakLabel}</span>
@@ -2166,7 +2303,7 @@ function renderTrend() {
           <span class="trend-stat-value">${fmt(selected?.actualPower)}</span>
           <span class="trend-stat-unit">kW</span>
         </span>
-        <span class="trend-stat-context">${esc(actualContext)}</span>
+        <span class="trend-stat-context">${actualContext}</span>
       </div>`;
   }
   const grid = [0, 1, 2, 3].map(index => {
@@ -2675,19 +2812,19 @@ function renderMeterTrendLoading(message) {
 
 function renderMeterTrendSummary(state) {
   const averageNote = state.sampleCount
-    ? `有效 ${state.sampleCount}/${expectedHoursPerDay} 小时`
+    ? `口径：有效 ${state.sampleCount}/${expectedHoursPerDay} 小时电表功率算术平均`
     : "当日无有效电表小时";
   const peakNote = state.peakPoint
     ? `峰值 ${hourOnlyLabel(state.peakPoint.hour)}`
     : "峰值小时未记录";
   const actualNote = state.actualSampleCount
-    ? `有效 ${state.actualSampleCount}/${expectedHoursPerDay} 小时均值`
+    ? `口径：有效 ${state.actualSampleCount}/${expectedHoursPerDay} 小时矿箱功率算术平均`
     : "当日无有效实际功率小时";
   $("meter-trend-summary").innerHTML = `
     <div class="meter-trend-stat" data-meter-trend-stat="average">
       <span><i class="meter-trend-swatch average"></i>当日电表平均功率</span>
       <strong>${fmt(state.averagePower)}<small>kW</small></strong>
-      <em>${esc(averageNote)}</em>
+      <em>${calculationTextHTML(averageNote)}</em>
     </div>
     <div class="meter-trend-stat" data-meter-trend-stat="peak">
       <span><i class="meter-trend-swatch peak"></i>当日电表最大功率</span>
@@ -2697,7 +2834,7 @@ function renderMeterTrendSummary(state) {
     <div class="meter-trend-stat" data-meter-trend-stat="actual">
       <span><i class="meter-trend-swatch actual"></i>矿箱小时实际功率</span>
       <strong>${fmt(state.averageActualPower)}<small>kW</small></strong>
-      <em>${esc(actualNote)}</em>
+      <em>${calculationTextHTML(actualNote)}</em>
     </div>`;
 }
 
@@ -2956,6 +3093,442 @@ function closeMeterTrend() {
   if ($("meter-trend").open) $("meter-trend").close();
 }
 
+function utcHourText(hour) {
+  const text = String(hour ?? "");
+  if (!/^\d{10}$/.test(text)) return `${text || "—"} UTC+0`;
+  return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)} `
+    + `${text.slice(8, 10)}:00 UTC+0`;
+}
+
+function warehouseEnvironmentSlots(dayPayload, date) {
+  const prefix = compactDate(date);
+  const site = currentSite();
+  const warehouseMap = new Map(
+    warehouses
+      .filter(item => item.data_center_id === site?.data_center_id)
+      .map(item => [item.warehouse_id, item.warehouse_name]),
+  );
+  const samples = new Map();
+  for (const row of dayPayload?.warehouse_rows || []) {
+    const hourText = String(row.hour ?? "");
+    if (!row.warehouse_id || !hourText.startsWith(prefix)) continue;
+    const hourIndex = Number(hourText.slice(-2));
+    if (!Number.isInteger(hourIndex)
+      || hourIndex < 0 || hourIndex >= expectedHoursPerDay) continue;
+    const temperature = finite(row.container_environment_temperature_c)
+      ? Number(row.container_environment_temperature_c) : null;
+    const humidity = finite(row.container_environment_humidity_percent)
+      ? Number(row.container_environment_humidity_percent) : null;
+    if (temperature == null && humidity == null) continue;
+    const warehouseName = row.warehouse_name
+      || row.container_no
+      || warehouseMap.get(row.warehouse_id)
+      || row.warehouse_id;
+    warehouseMap.set(row.warehouse_id, warehouseName);
+    const sampledAt = row.container_environment_sampled_at
+      || row.sampled_at_utc
+      || null;
+    const sampledAtMs = Date.parse(sampledAt);
+    const candidate = {
+      warehouseId: row.warehouse_id,
+      warehouseName,
+      hour: Number(row.hour),
+      hourIndex,
+      temperature,
+      humidity,
+      sampledAt,
+      sampledAtMs: Number.isFinite(sampledAtMs) ? sampledAtMs : null,
+    };
+    const key = `${row.warehouse_id}/${hourIndex}`;
+    const previous = samples.get(key);
+    if (previous && (
+      candidate.sampledAtMs == null
+      || (previous.sampledAtMs != null
+        && previous.sampledAtMs >= candidate.sampledAtMs)
+    )) continue;
+    samples.set(key, candidate);
+  }
+
+  const slots = Array.from({ length: expectedHoursPerDay }, () => null);
+  for (const sample of samples.values()) {
+    if (!slots[sample.hourIndex]) {
+      slots[sample.hourIndex] = {
+        hourIndex: sample.hourIndex,
+        hour: sample.hour,
+        entries: [],
+      };
+    }
+    slots[sample.hourIndex].entries.push(sample);
+  }
+  for (const slot of slots) {
+    slot?.entries.sort((a, b) =>
+      a.warehouseName.localeCompare(b.warehouseName, "zh-CN", {
+        numeric: true,
+        sensitivity: "base",
+      }));
+  }
+  return {
+    hours: slots,
+    warehouses: [...warehouseMap.entries()]
+      .map(([warehouseId, warehouseName]) => ({
+        warehouseId,
+        warehouseName,
+      }))
+      .sort((a, b) =>
+        a.warehouseName.localeCompare(b.warehouseName, "zh-CN", {
+          numeric: true,
+          sensitivity: "base",
+        })),
+  };
+}
+
+function warehouseEnvironmentValue(entry, measure = warehouseEnvironmentMeasure) {
+  const value = measure === "humidity" ? entry?.humidity : entry?.temperature;
+  return finite(value) ? Number(value) : null;
+}
+
+function warehouseEnvironmentUnit(measure = warehouseEnvironmentMeasure) {
+  return measure === "humidity" ? "%" : "°C";
+}
+
+function warehouseEnvironmentLabel(measure = warehouseEnvironmentMeasure) {
+  return measure === "humidity" ? "矿箱环境湿度" : "矿箱环境温度";
+}
+
+function warehouseEnvironmentColor(index, total = 40) {
+  const hue = Math.round((index * 137.508 + 18) % 360);
+  const lightness = 34 + (index % 3) * 6;
+  const saturation = total > 24 ? 42 : 50;
+  return `hsl(${hue} ${saturation}% ${lightness}%)`;
+}
+
+function renderWarehouseEnvironmentLoading(message) {
+  $("warehouse-environment-summary").innerHTML =
+    `<p class="warehouse-environment-state">${esc(message)}</p>`;
+  $("warehouse-environment-note").textContent = "";
+  $("warehouse-environment-tooltip").hidden = true;
+  $("warehouse-environment-chart").innerHTML =
+    `<text class="warehouse-environment-empty" x="50%" y="48%" text-anchor="middle">${esc(message)}</text>`;
+}
+
+function renderWarehouseEnvironmentSummary(state) {
+  const validSamples = state.hours.flatMap(slot =>
+    (slot?.entries || []).filter(entry =>
+      warehouseEnvironmentValue(entry, state.measure) != null
+    )
+  );
+  const activeWarehouses = new Set(
+    validSamples.map(entry => entry.warehouseId),
+  );
+  const validHours = state.hours.filter(slot =>
+    (slot?.entries || []).some(entry =>
+      warehouseEnvironmentValue(entry, state.measure) != null
+    )
+  ).length;
+  $("warehouse-environment-summary").innerHTML = `
+    <div class="warehouse-environment-stat">
+      <span>${esc(warehouseEnvironmentLabel(state.measure))}有效小时</span>
+      <strong>${validHours}<small>/ ${expectedHoursPerDay} 小时</small></strong>
+      <em>固定 UTC 小时槽；缺失小时不补 0</em>
+    </div>
+    <div class="warehouse-environment-stat">
+      <span>有 ${esc(warehouseEnvironmentLabel(state.measure))}数据的矿箱</span>
+      <strong>${activeWarehouses.size}<small>/ ${state.warehouses.length} 个</small></strong>
+      <em>按矿箱去重统计</em>
+    </div>
+    <div class="warehouse-environment-stat">
+      <span>有效矿箱小时原始采样</span>
+      <strong>${validSamples.length}<small>条</small></strong>
+      <em>每个矿箱每小时保留一条有效原始采样</em>
+    </div>`;
+}
+
+function renderWarehouseEnvironmentTooltip(
+  state,
+  svg,
+  width,
+  height,
+  pad,
+  plotH,
+  x,
+  y,
+) {
+  const tooltip = $("warehouse-environment-tooltip");
+  const selectedIndex = Number.isInteger(state.hoveredHourIndex)
+    ? state.hoveredHourIndex : null;
+  if (selectedIndex == null) {
+    tooltip.hidden = true;
+    return;
+  }
+  const slot = state.hours[selectedIndex];
+  const entries = (slot?.entries || [])
+    .filter(entry => warehouseEnvironmentValue(entry, state.measure) != null)
+    .sort((a, b) =>
+      warehouseEnvironmentValue(b, state.measure)
+        - warehouseEnvironmentValue(a, state.measure)
+    );
+  const hour = slot?.hour
+    ?? Number(`${compactDate(state.date)}${String(selectedIndex).padStart(2, "0")}`);
+  if (!entries.length) {
+    tooltip.innerHTML = `<div class="warehouse-environment-tooltip-head">该 UTC 小时无${esc(warehouseEnvironmentLabel(state.measure))}数据</div>
+      <div class="warehouse-environment-tooltip-time">${esc(utcHourText(hour))}</div>
+      <div class="warehouse-environment-tooltip-local">浏览器本地 ${esc(hourLabel(hour))}</div>`;
+  } else {
+    const unit = warehouseEnvironmentUnit(state.measure);
+    const highest = entries[0];
+    const lowest = entries[entries.length - 1];
+    const rows = entries.map(entry => {
+      const warehouseIndex = state.warehouses.findIndex(item =>
+        item.warehouseId === entry.warehouseId
+      );
+      const color = warehouseEnvironmentColor(
+        Math.max(0, warehouseIndex),
+        state.warehouses.length,
+      );
+      const sample = entry.sampledAt
+        ? timestampLabel(entry.sampledAt, true)
+        : "采样时间未记录";
+      return `<div class="warehouse-environment-tooltip-item">
+        <span><i style="background:${color}"></i><b>${esc(entry.warehouseName)}</b></span>
+        <strong>${fmt(warehouseEnvironmentValue(entry, state.measure))} ${unit}</strong>
+        <small>采样 ${esc(sample)}</small>
+      </div>`;
+    }).join("");
+    tooltip.innerHTML = `
+      <div class="warehouse-environment-tooltip-head">UTC 小时</div>
+      <div class="warehouse-environment-tooltip-time">${esc(utcHourText(hour))}</div>
+      <div class="warehouse-environment-tooltip-local">浏览器本地 ${esc(hourLabel(hour))}</div>
+      <div class="warehouse-environment-tooltip-extremes">
+        <span>最高 ${esc(highest.warehouseName)} <b>${fmt(warehouseEnvironmentValue(highest, state.measure))} ${unit}</b></span>
+        <span>最低 ${esc(lowest.warehouseName)} <b>${fmt(warehouseEnvironmentValue(lowest, state.measure))} ${unit}</b></span>
+      </div>
+      <div class="warehouse-environment-tooltip-list">${rows}</div>`;
+  }
+  tooltip.hidden = false;
+  tooltip.style.left = "0px";
+  tooltip.style.top = "0px";
+  const displayedWidth = svg.getBoundingClientRect().width || width;
+  const displayedHeight = svg.getBoundingClientRect().height || height;
+  const tooltipWidth = tooltip.offsetWidth;
+  const tooltipHeight = tooltip.offsetHeight;
+  const selectedValues = entries
+    .map(entry => warehouseEnvironmentValue(entry, state.measure))
+    .filter(value => value != null);
+  const anchorValue = selectedValues.length
+    ? selectedValues.reduce((total, value) => total + value, 0)
+      / selectedValues.length
+    : null;
+  const anchorX = x(selectedIndex) * displayedWidth / width;
+  const anchorY = (anchorValue == null ? pad.top + plotH / 2 : y(anchorValue))
+    * displayedHeight / height;
+  const preferredLeft = anchorX + tooltipWidth + 28 < displayedWidth
+    ? anchorX + 12 : anchorX - tooltipWidth - 12;
+  tooltip.style.left = `${Math.max(
+    10,
+    Math.min(displayedWidth - tooltipWidth - 10, preferredLeft),
+  )}px`;
+  tooltip.style.top = `${Math.max(
+    10,
+    Math.min(
+      displayedHeight - tooltipHeight - 10,
+      anchorY - tooltipHeight / 2,
+    ),
+  )}px`;
+}
+
+function renderWarehouseEnvironmentChart(state) {
+  const svg = $("warehouse-environment-chart");
+  const values = state.hours.flatMap(slot =>
+    (slot?.entries || [])
+      .map(entry => warehouseEnvironmentValue(entry, state.measure))
+      .filter(value => value != null)
+  );
+  if (!values.length) {
+    $("warehouse-environment-tooltip").hidden = true;
+    svg.innerHTML =
+      `<text class="warehouse-environment-empty" x="50%" y="48%" text-anchor="middle">当日没有可绘制的${esc(warehouseEnvironmentLabel(state.measure))}数据</text>`;
+    return;
+  }
+  const width = Math.max(320, svg.parentElement.clientWidth);
+  const height = 390;
+  const pad = { left: 58, right: 20, top: 22, bottom: 38 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const minimumSpan = state.measure === "humidity" ? 5 : 1.5;
+  const span = Math.max(high - low, minimumSpan);
+  const minValue = low - span * 0.14;
+  const maxValue = high + span * 0.14;
+  const x = index => pad.left + plotW * index / (expectedHoursPerDay - 1);
+  const y = value => pad.top
+    + plotH * (1 - (value - minValue) / (maxValue - minValue));
+  const unit = warehouseEnvironmentUnit(state.measure);
+  const grid = [0, 1, 2, 3, 4].map(index => {
+    const value = maxValue - (maxValue - minValue) * index / 4;
+    const yPos = pad.top + plotH * index / 4;
+    return `<line class="warehouse-environment-grid"
+        x1="${pad.left}" x2="${width - pad.right}"
+        y1="${yPos}" y2="${yPos}"/>
+      <text class="warehouse-environment-axis" x="0" y="${yPos + 3}">${fmt(value)} ${unit}</text>`;
+  }).join("");
+  const missingBands = state.hours.map((slot, index) => {
+    const hasValue = (slot?.entries || []).some(entry =>
+      warehouseEnvironmentValue(entry, state.measure) != null
+    );
+    if (hasValue) return "";
+    const half = plotW / (expectedHoursPerDay - 1) / 2;
+    return `<rect class="warehouse-environment-missing"
+      x="${Math.max(pad.left, x(index) - half)}" y="${pad.top}"
+      width="${Math.max(1, half * 2)}" height="${plotH}"/>`;
+  }).join("");
+  const paths = state.warehouses.map((warehouse, index) => {
+    const points = state.hours.map((slot, hourIndex) => {
+      const entry = (slot?.entries || []).find(item =>
+        item.warehouseId === warehouse.warehouseId
+      );
+      const value = warehouseEnvironmentValue(entry, state.measure);
+      return value == null ? null : [x(hourIndex), y(value)];
+    });
+    const color = warehouseEnvironmentColor(index, state.warehouses.length);
+    return chartSegments(points).map(segment =>
+      segment.length > 1
+        ? `<path class="warehouse-environment-line"
+            d="${chartPath(segment)}" style="stroke:${color}"/>`
+        : ""
+    ).join("");
+  }).join("");
+  const hourForIndex = index => Number(
+    `${compactDate(state.date)}${String(index).padStart(2, "0")}`,
+  );
+  const tokenWidth = plotW / (expectedHoursPerDay - 1);
+  const hits = state.hours.map((slot, index) => {
+    const entries = (slot?.entries || []).filter(entry =>
+      warehouseEnvironmentValue(entry, state.measure) != null
+    );
+    const left = Math.max(pad.left, x(index) - tokenWidth / 2);
+    const right = Math.min(width - pad.right, x(index) + tokenWidth / 2);
+    const description = entries.length
+      ? `${entries.length} 个矿箱有${warehouseEnvironmentLabel(state.measure)}原始采样`
+      : `该小时无${warehouseEnvironmentLabel(state.measure)}数据`;
+    return `<rect class="warehouse-environment-hit"
+      data-warehouse-environment-hour="${index}"
+      x="${left}" y="${pad.top}" width="${Math.max(1, right - left)}"
+      height="${plotH}" tabindex="0" role="button"
+      aria-label="${esc(`${utcHourText(hourForIndex(index))}，${description}`)}"/>`;
+  }).join("");
+  const selectedIndex = Number.isInteger(state.hoveredHourIndex)
+    ? state.hoveredHourIndex : null;
+  const selectedSlot = selectedIndex == null ? null : state.hours[selectedIndex];
+  const selectedLine = selectedIndex == null ? ""
+    : `<line class="warehouse-environment-selected-line"
+        x1="${x(selectedIndex)}" x2="${x(selectedIndex)}"
+        y1="${pad.top}" y2="${pad.top + plotH}"/>`;
+  const selectedPoints = selectedIndex == null ? ""
+    : (selectedSlot?.entries || []).map(entry => {
+        const value = warehouseEnvironmentValue(entry, state.measure);
+        if (value == null) return "";
+        const warehouseIndex = state.warehouses.findIndex(item =>
+          item.warehouseId === entry.warehouseId
+        );
+        const color = warehouseEnvironmentColor(
+          Math.max(0, warehouseIndex),
+          state.warehouses.length,
+        );
+        return `<circle class="warehouse-environment-selected-point"
+          cx="${x(selectedIndex)}" cy="${y(value)}" r="3.2"
+          style="fill:${color}"/>`;
+      }).join("");
+  const tickHours = [0, 6, 12, 18, 23];
+  const labels = tickHours.map(index =>
+    `<text class="warehouse-environment-hour" x="${x(index)}" y="${height - 10}"
+      text-anchor="${index === 0 ? "start" : index === 23 ? "end" : "middle"}">${localHourClockLabel(hourForIndex(index))}</text>`
+  ).join("");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.innerHTML = `${missingBands}${grid}${paths}
+    ${selectedLine}${selectedPoints}${labels}${hits}`;
+  renderWarehouseEnvironmentTooltip(
+    state,
+    svg,
+    width,
+    height,
+    pad,
+    plotH,
+    x,
+    y,
+  );
+}
+
+function renderWarehouseEnvironment(state) {
+  $("warehouse-environment-title").textContent =
+    `${state.siteName} · 矿箱温湿度逐小时对比`;
+  $("warehouse-environment-meta").textContent =
+    `${localDayRangeLabel(state.date)} · UTC 数据日 ${state.date} · 展示时区 ${TIMEZONE_SCOPE} · 每箱一条线`;
+  document.querySelectorAll("[data-warehouse-environment-measure]").forEach(button => {
+    button.setAttribute(
+      "aria-pressed",
+      button.dataset.warehouseEnvironmentMeasure === state.measure
+        ? "true" : "false",
+    );
+  });
+  renderWarehouseEnvironmentSummary(state);
+  renderWarehouseEnvironmentChart(state);
+  $("warehouse-environment-note").textContent =
+    `每个点为对应 UTC 小时的矿箱环境原始采样值，不按小时求平均；固定展示 24 个小时点，缺失小时不补 0，折线在该小时断开。悬浮或点击小时可查看该小时全部矿箱、最高/最低值和各自采样时间。`;
+}
+
+function openWarehouseEnvironment() {
+  const site = currentSite();
+  if (!site) return;
+  const requestVersion = ++warehouseEnvironmentRequestVersion;
+  warehouseEnvironmentState = {
+    siteId: site.data_center_id,
+    siteName: site.data_center_name,
+    date: selectedDate,
+    measure: warehouseEnvironmentMeasure,
+    hours: Array.from({ length: expectedHoursPerDay }, () => null),
+    warehouses: [],
+    hoveredHourIndex: null,
+  };
+  $("warehouse-environment-title").textContent =
+    `${site.data_center_name} · 矿箱温湿度逐小时对比`;
+  $("warehouse-environment-meta").textContent =
+    `${localDayRangeLabel(selectedDate)} · UTC 数据日 ${selectedDate}`;
+  renderWarehouseEnvironmentLoading("正在读取矿箱温湿度数据…");
+  if (!$("warehouse-environment").open) $("warehouse-environment").showModal();
+  iconize();
+  loadDayTrend(site.data_center_id, selectedDate)
+    .then(dayPayload => {
+      if (requestVersion !== warehouseEnvironmentRequestVersion
+        || !$("warehouse-environment").open) return;
+      const parsed = warehouseEnvironmentSlots(dayPayload, selectedDate);
+      warehouseEnvironmentState = {
+        ...warehouseEnvironmentState,
+        ...parsed,
+        measure: warehouseEnvironmentMeasure,
+        hoveredHourIndex: null,
+      };
+      renderWarehouseEnvironment(warehouseEnvironmentState);
+    })
+    .catch(error => {
+      if (requestVersion !== warehouseEnvironmentRequestVersion
+        || !$("warehouse-environment").open) return;
+      renderWarehouseEnvironmentLoading("矿箱温湿度读取失败，请关闭后重试");
+      $("warehouse-environment-note").textContent =
+        "温湿度小时数据未加载，不会用 0 代替缺失采样。";
+      console.error(error);
+    });
+}
+
+function closeWarehouseEnvironment() {
+  warehouseEnvironmentRequestVersion++;
+  $("warehouse-environment-tooltip").hidden = true;
+  if ($("warehouse-environment").open) $("warehouse-environment").close();
+  warehouseEnvironmentState = null;
+}
+
 function detailContextKey(context) {
   return `${context.dataCenterId}/${compactDate(context.date)}/${context.warehouseId}`;
 }
@@ -3034,7 +3607,7 @@ function renderDetailSummary(row) {
         label: "矿箱小时实际功率",
         value: fmt(row.actual_power_kw),
         unit: "kW",
-        note: "矿机小时平均功耗汇总",
+        note: "口径：各矿机小时平均功耗按矿箱汇总",
       },
       {
         label: "矿箱电表小时实测功率",
@@ -3052,7 +3625,7 @@ function renderDetailSummary(row) {
         label: "矿箱小时整体功耗比",
         value: fmtRatio(row.power_ratio_overall_w_per_th),
         unit: "W/TH",
-        note: `有效样本 ${row.power_ratio_sample_count ?? "—"} / 运行矿机 ${row.machine_count ?? "—"} 台`,
+        note: `口径：该小时有效矿机功耗汇总 ÷ 有效算力汇总 · 有效样本 ${row.power_ratio_sample_count ?? "—"} / 运行矿机 ${row.machine_count ?? "—"} 台`,
       },
       {
         label: "本小时运行矿机数量 / 算力组数量",
@@ -3066,13 +3639,13 @@ function renderDetailSummary(row) {
         label: "矿箱内矿机小时平均温度 / 最高温度",
         value: `${fmt(row.temperature_avg_c)} / ${fmt(row.temperature_max_c)}`,
         unit: "°C",
-        note: "矿箱内矿机温度，单位 °C",
+        note: "口径：平均值为该小时箱内有效矿机温度算术平均；最高温度为有效样本最大值",
       },
       {
         label: "矿箱小时平均拒绝率 / 最高拒绝率",
         value: `${percent(row.rejected_rate_avg)} / ${percent(row.rejected_rate_max)}`,
         unit: "",
-        note: "按矿机小时样本汇总",
+        note: "口径：平均值为该小时有效矿机拒绝率算术平均；最高拒绝率为有效样本最大值",
       },
     ],
   ) + detailMetricGroup(
@@ -3085,40 +3658,40 @@ function renderDetailSummary(row) {
         value: `${fmt(row.site_environment_temperature_c)} / ${fmt(row.site_environment_humidity_percent)}`,
         unit: "°C / %",
         note: row.site_environment_sampled_at
-          ? `采样 ${timestampLabel(row.site_environment_sampled_at)}`
-          : "本小时场地环境数据缺失",
+          ? `该 UTC 小时原始采样值，不取平均 · 采样 ${timestampLabel(row.site_environment_sampled_at)}`
+          : "本小时场地环境原始采样缺失",
       },
       {
         label: "矿箱环境温度 / 湿度",
         value: `${fmt(row.container_environment_temperature_c)} / ${fmt(row.container_environment_humidity_percent)}`,
         unit: "°C / %",
         note: row.container_environment_sampled_at
-          ? `采样 ${timestampLabel(row.container_environment_sampled_at)}`
-          : "本小时矿箱环境数据缺失",
+          ? `该 UTC 小时原始采样值，不取平均 · 采样 ${timestampLabel(row.container_environment_sampled_at)}`
+          : "本小时矿箱环境原始采样缺失",
       },
       {
         label: "矿箱内矿机小时平均温度",
         value: fmt(row.temperature_avg_c),
         unit: "°C",
-        note: "矿机温度，不转换为环境温度",
+        note: "口径：该小时箱内有效矿机温度算术平均",
       },
     ],
   ) + detailMetricGroup(
     "machine",
     "矿机层面指标",
-    `当前采样单机均值 · ${sampleTime}`,
+    `当前 UTC 小时 · ${sampleTime}`,
     [
       {
         label: "单机小时平均算力",
         value: fmt(row.avg_hashrate_ths),
         unit: "TH/s",
-        note: "当前小时矿机算术平均",
+        note: "口径：当前 UTC 小时有效矿机算力算术平均",
       },
       {
         label: "单机小时平均功耗",
         value: fmt(row.avg_power_w),
         unit: "W",
-        note: "当前小时矿机算术平均",
+        note: "口径：当前 UTC 小时有效矿机功耗算术平均",
       },
       {
         label: "单机理论平均功率",
@@ -3134,7 +3707,7 @@ function renderDetailSummary(row) {
         label: "单机小时平均功耗比",
         value: fmtRatio(row.power_ratio_avg_w_per_th),
         unit: "W/TH",
-        note: "按有效单机功耗与算力样本平均",
+        note: "口径：各有效单机小时功耗比算术平均",
       },
     ],
   );
@@ -3180,7 +3753,7 @@ function machinePeakCardsHTML(row) {
       model: row.machine_hour_peak_model,
       workMode: row.machine_hour_peak_work_mode,
       note: finite(row.machine_hour_peak_hour)
-        ? `发生小时 ${hourOnlyLabel(row.machine_hour_peak_hour)}`
+        ? `当日最高单小时值，不是平均 · 发生小时 ${hourOnlyLabel(row.machine_hour_peak_hour)}`
         : "当日无有效矿机小时样本",
       hashrate: row.machine_hour_peak_hashrate_ths,
       ratio: row.machine_hour_peak_ratio_w_per_th,
@@ -3195,8 +3768,8 @@ function machinePeakCardsHTML(row) {
       model: row.machine_daily_avg_peak_model,
       workMode: row.machine_daily_avg_peak_work_mode,
       note: finite(row.machine_daily_avg_peak_power_w)
-        ? `按有效 ${row.machine_daily_avg_peak_valid_hours ?? "—"} 小时平均 · 最高功率小时 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
-        : "当日暂无有效矿机小时样本",
+        ? `口径：单机先按有效 ${row.machine_daily_avg_peak_valid_hours ?? "—"} 小时算术平均，再取箱内最高单机 · 最高功率小时 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
+        : "口径：单机先按当日有效小时算术平均，再取箱内最高单机 · 当日暂无有效矿机小时样本",
       hashrate: row.machine_daily_avg_peak_hashrate_ths,
       ratio: row.machine_daily_avg_peak_ratio_w_per_th,
       temperature: row.machine_daily_avg_peak_temperature_c,
@@ -3616,6 +4189,7 @@ $("hour").onchange = async () => {
 $("date").onchange = async () => {
   if ($("distribution").open) $("distribution").close();
   if ($("coverage-dialog").open) $("coverage-dialog").close();
+  if ($("warehouse-environment").open) closeWarehouseEnvironment();
   if ($("detail").open) {
     $("detail").close();
     requestVersion++;
@@ -3626,6 +4200,7 @@ $("date").onchange = async () => {
 $("site").onchange = async () => {
   if ($("distribution").open) $("distribution").close();
   if ($("coverage-dialog").open) $("coverage-dialog").close();
+  if ($("warehouse-environment").open) closeWarehouseEnvironment();
   if ($("detail").open) {
     $("detail").close();
     requestVersion++;
@@ -3703,6 +4278,8 @@ $("distribution-detail").onclick = () => {
   openDetail(id);
 };
 $("meter-trend-close").onclick = closeMeterTrend;
+$("environment-comparison-open").onclick = openWarehouseEnvironment;
+$("warehouse-environment-close").onclick = closeWarehouseEnvironment;
 $("coverage-dialog-close").onclick = () => $("coverage-dialog").close();
 $("coverage-dialog").addEventListener("click", event => {
   if (event.target === $("coverage-dialog")) $("coverage-dialog").close();
@@ -3756,6 +4333,69 @@ $("meter-trend").addEventListener("click", event => {
 });
 $("meter-trend").addEventListener("cancel", () => {
   meterTrendRequestVersion++;
+});
+function hoverWarehouseEnvironmentHourFromChart(target) {
+  if (!warehouseEnvironmentState?.hours || !target) return;
+  const hourIndex = Number(target.dataset.warehouseEnvironmentHour);
+  if (!Number.isInteger(hourIndex)
+    || hourIndex < 0 || hourIndex >= expectedHoursPerDay) return;
+  if (warehouseEnvironmentState.hoveredHourIndex === hourIndex) return;
+  warehouseEnvironmentState.hoveredHourIndex = hourIndex;
+  renderWarehouseEnvironmentChart(warehouseEnvironmentState);
+}
+function clearWarehouseEnvironmentHover() {
+  if (!warehouseEnvironmentState?.hours
+    || warehouseEnvironmentState.hoveredHourIndex == null) {
+    return;
+  }
+  warehouseEnvironmentState.hoveredHourIndex = null;
+  renderWarehouseEnvironmentChart(warehouseEnvironmentState);
+}
+$("warehouse-environment-chart").addEventListener("pointermove", event => {
+  hoverWarehouseEnvironmentHourFromChart(
+    event.target.closest("[data-warehouse-environment-hour]"),
+  );
+});
+$("warehouse-environment-chart").addEventListener("focusin", event => {
+  hoverWarehouseEnvironmentHourFromChart(
+    event.target.closest("[data-warehouse-environment-hour]"),
+  );
+});
+$("warehouse-environment-chart").addEventListener("focusout", event => {
+  if (!event.relatedTarget
+    || !$("warehouse-environment-chart").contains(event.relatedTarget)) {
+    clearWarehouseEnvironmentHover();
+  }
+});
+$("warehouse-environment-chart").addEventListener("click", event => {
+  hoverWarehouseEnvironmentHourFromChart(
+    event.target.closest("[data-warehouse-environment-hour]"),
+  );
+});
+$("warehouse-environment-chart").addEventListener("keydown", event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target.closest("[data-warehouse-environment-hour]");
+  if (!target) return;
+  event.preventDefault();
+  hoverWarehouseEnvironmentHourFromChart(target);
+});
+document.querySelector(".warehouse-environment-chart-wrap")
+  .addEventListener("pointerleave", clearWarehouseEnvironmentHover);
+document.querySelectorAll("[data-warehouse-environment-measure]").forEach(button => {
+  button.onclick = () => {
+    warehouseEnvironmentMeasure = button.dataset.warehouseEnvironmentMeasure;
+    if (!warehouseEnvironmentState) return;
+    warehouseEnvironmentState.measure = warehouseEnvironmentMeasure;
+    warehouseEnvironmentState.hoveredHourIndex = null;
+    renderWarehouseEnvironment(warehouseEnvironmentState);
+  };
+});
+$("warehouse-environment").addEventListener("click", event => {
+  if (event.target === $("warehouse-environment")) closeWarehouseEnvironment();
+});
+$("warehouse-environment").addEventListener("cancel", event => {
+  event.preventDefault();
+  closeWarehouseEnvironment();
 });
 document.querySelectorAll("[data-level]").forEach(button => {
   button.onclick = async () => {
@@ -3871,6 +4511,9 @@ window.addEventListener("resize", () => {
   if (dayData) renderTrend();
   if ($("meter-trend").open && meterTrendState?.hours) {
     renderMeterTrendChart(meterTrendState);
+  }
+  if ($("warehouse-environment").open && warehouseEnvironmentState?.hours) {
+    renderWarehouseEnvironmentChart(warehouseEnvironmentState);
   }
 });
 bindChart();
