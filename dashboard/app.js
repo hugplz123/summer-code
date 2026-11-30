@@ -190,6 +190,18 @@ let meterTrendRequestVersion = 0;
 let warehouseEnvironmentState = null;
 let warehouseEnvironmentMeasure = "temperature";
 let warehouseEnvironmentRequestVersion = 0;
+let singleAnalysisMetric = "temperature";
+let singleAnalysisMode = "hourly";
+const singleAnalysisSelectedIds = new Set();
+const singleAnalysisHiddenIds = new Set();
+let singleAnalysisState = null;
+let singleAnalysisRequestVersion = 0;
+let singleAnalysisContextKey = "";
+let singleAnalysisLoadingKey = "";
+let singleAnalysisAutoSelectPending = false;
+let singleAnalysisSevenDayState = null;
+let singleAnalysisSevenDayLoadingKey = "";
+let singleAnalysisSevenDayRequestVersion = 0;
 let detailDragState = null;
 const hourCache = new Map();
 const dayTrendCache = new Map();
@@ -1225,7 +1237,7 @@ function machinePowerHTML(row) {
       label: "单机小时峰值功率",
       value: row.machine_hour_peak_power_w,
       note: finite(row.machine_hour_peak_power_w)
-        ? `全天最高 · ${hourOnlyLabel(row.machine_hour_peak_hour)} · ${row.machine_hour_peak_ip || "IP 未记录"}`
+        ? `最高 ${hourOnlyLabel(row.machine_hour_peak_hour)} · ${row.machine_hour_peak_ip || "IP 未记录"}`
         : "当日无有效矿机小时样本",
     },
     {
@@ -1233,23 +1245,23 @@ function machinePowerHTML(row) {
       label: "矿箱内矿机当日平均功率峰值",
       value: row.machine_daily_avg_peak_power_w,
       note: finite(row.machine_daily_avg_peak_power_w)
-        ? `口径：单机先按有效 ${row.machine_daily_avg_peak_valid_hours ?? "—"} 小时算术平均，再取箱内最高单机 · 最高功率小时 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
-        : "口径：单机先按当日有效小时算术平均，再取箱内最高单机 · 当日暂无有效矿机小时样本",
+        ? `${fmt(row.machine_daily_avg_peak_valid_hours, 0)} 小时平均 · 最高 ${hourOnlyLabel(row.machine_daily_avg_peak_hour)}`
+        : "当日暂无有效矿机小时样本",
     },
     {
       key: "warehouse-machine-average",
       label: "矿箱内矿机小时平均功率",
       value: row.warehouse_machine_avg_power_w,
       note: finite(row.machine_hour_sample_count)
-        ? `口径：本小时有效矿机功耗样本算术平均 · 样本 ${fmt(row.machine_hour_sample_count, 0)} 个`
-        : "口径：该小时箱内有效矿机功耗样本算术平均 · 当日无矿机小时样本",
+        ? `本小时 ${fmt(row.machine_hour_sample_count, 0)} 台有效`
+        : "当日暂无有效矿机小时样本",
     },
   ];
   return `<div class="machine-power-metrics" aria-label="矿机功率指标">
     ${metrics.map(item => `<div class="machine-power-metric" data-machine-power="${item.key}">
       <span>${esc(item.label)}</span>
       <strong>${fmt(item.value)}<small>W</small></strong>
-      <div class="machine-power-note" title="${esc(item.note)}">${calculationTextHTML(item.note)}</div>
+      <div class="machine-power-note" title="${esc(item.note)}">${esc(item.note)}</div>
     </div>`).join("")}
   </div>`;
 }
@@ -1331,18 +1343,20 @@ function environmentReadingsHTML(row) {
     ? timestampLabel(row.container_environment_sampled_at) : "未记录";
   return `<div class="environment-readings">
     <div class="environment-reading">
-      <span>场地环境小时采样温湿度</span>
-      <small>该小时唯一场地采样值</small>
-      <strong>${fmt(row.site_environment_temperature_c)} °C</strong>
-      <em>${fmt(row.site_environment_humidity_percent)}%</em>
-      <time>采样 ${esc(siteSample)}</time>
+      <span>场地环境温湿度</span>
+      <div class="environment-reading-values">
+        <strong>${fmt(row.site_environment_temperature_c)}<small>°C</small></strong>
+        <em>${fmt(row.site_environment_humidity_percent)}<small>%</small></em>
+      </div>
+      <time title="场地环境采样 ${esc(siteSample)}"><span>采样时间</span>${esc(siteSample)}</time>
     </div>
     <div class="environment-reading">
-      <span>矿箱环境小时采样温湿度</span>
-      <small>该小时矿箱原始采样值</small>
-      <strong>${fmt(row.container_environment_temperature_c)} °C</strong>
-      <em>${fmt(row.container_environment_humidity_percent)}%</em>
-      <time>采样 ${esc(containerSample)}</time>
+      <span>矿箱环境温湿度</span>
+      <div class="environment-reading-values">
+        <strong>${fmt(row.container_environment_temperature_c)}<small>°C</small></strong>
+        <em>${fmt(row.container_environment_humidity_percent)}<small>%</small></em>
+      </div>
+      <time title="矿箱环境采样 ${esc(containerSample)}"><span>采样时间</span>${esc(containerSample)}</time>
     </div>
   </div>`;
 }
@@ -1693,6 +1707,7 @@ function render() {
   $("cards").innerHTML = rows.map(cardHTML).join("");
   iconize();
   renderTrend();
+  ensureSingleAnalysisData();
 }
 
 function dailySeries() {
@@ -1943,15 +1958,6 @@ function humidityDefinitions() {
 
 function renderTrend() {
   if (!dayData || dayData.date !== selectedDate) return;
-  if (trendMetric === "environment" && trendMode !== "hourly") {
-    trendMode = "hourly";
-    document.querySelectorAll("[data-trend-mode]").forEach(button => {
-      button.setAttribute(
-        "aria-pressed",
-        button.dataset.trendMode === "hourly" ? "true" : "false",
-      );
-    });
-  }
   const series = trendMode === "daily" ? dailySeries() : hourlySeries();
   const dailyMode = trendMode === "daily";
   const environmentMode = trendMetric === "environment";
@@ -1989,20 +1995,24 @@ function renderTrend() {
     $("environment-humidity-tooltip").hidden = true;
   }
   if (humidityMode) {
-    const selectedKey = String($("hour").value);
+    const selectedKey = dailyMode ? selectedDate : String($("hour").value);
     const selected = series.find(item => item.key === selectedKey);
-    const periodText = hourLabel(Number(selected?.key));
+    const periodText = dailyMode
+      ? `${selected?.label || ""} · 当日有效小时等权平均`
+      : hourLabel(Number(selected?.key));
+    const scopeLabel = dailyMode ? "近 7 天日均" : "当日逐小时";
     const environmentCoverage = series.filter(item =>
       item.environmentAvailable
     ).length;
     $("trend-title").textContent =
-      `${currentSite().data_center_name} 环境温湿度 · 环境湿度 · 当日逐小时`;
+      `${currentSite().data_center_name} 环境温湿度 · 环境湿度 · ${scopeLabel}`;
     $("trend").setAttribute("aria-label", "场地与矿箱环境湿度趋势");
-    $("chart-note").textContent =
-      `${localDayRangeLabel(selectedDate)} 当日逐小时湿度 · 包含场地环境湿度和矿箱环境湿度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 环境覆盖 ${coverageLabel(environmentCoverage)}`;
+    $("chart-note").textContent = dailyMode
+      ? `近 7 个 UTC 数据日 · 每天 1 个点 · 场地和矿箱均为当日有效小时等权平均 · 横轴日期按浏览器本地时段起点展示 · 缺失日期不补 0 · 展示时区 ${TIMEZONE_SCOPE} · 有效数据日 ${environmentCoverage}/${series.length}`
+      : `${localDayRangeLabel(selectedDate)} 当日逐小时湿度 · 包含场地环境湿度和矿箱环境湿度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 环境覆盖 ${coverageLabel(environmentCoverage)}`;
     $("trend-summary").innerHTML = `
       <div class="trend-stat">
-        <span class="trend-stat-label">当前小时场地环境湿度</span>
+        <span class="trend-stat-label">${dailyMode ? "当前日期" : "当前小时"}场地环境湿度</span>
         <span class="trend-stat-reading">
           <span class="trend-stat-value">${fmt(selected?.siteEnvironmentHumidity)}</span>
           <span class="trend-stat-unit">%</span>
@@ -2010,7 +2020,7 @@ function renderTrend() {
         <span class="trend-stat-context">${esc(periodText)}</span>
       </div>
       <div class="trend-stat">
-        <span class="trend-stat-label">当前小时矿箱环境湿度</span>
+        <span class="trend-stat-label">${dailyMode ? "当前日期" : "当前小时"}矿箱环境湿度</span>
         <span class="trend-stat-reading">
           <span class="trend-stat-value">${fmt(selected?.containerEnvironmentHumidity)}</span>
           <span class="trend-stat-unit">%</span>
@@ -2123,12 +2133,17 @@ function renderTrend() {
     const machineTemperatureCoverage = series.filter(item =>
       finite(item.machineTemperature)
     ).length;
-    $("chart-note").textContent =
-      `${localDayRangeLabel(selectedDate)} 当日逐小时矿机温度 · 仅汇总矿箱内矿机温度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 矿机温度覆盖 ${coverageLabel(machineTemperatureCoverage)}`;
+    $("chart-note").textContent = dailyMode
+      ? `近 7 个 UTC 数据日 · 每天 1 个点 · 矿机温度为当日有效小时等权平均 · 横轴日期按浏览器本地时段起点展示 · 缺失日期不补 0 · 展示时区 ${TIMEZONE_SCOPE} · 有效数据日 ${machineTemperatureCoverage}/${series.length}`
+      : `${localDayRangeLabel(selectedDate)} 当日逐小时矿机温度 · 仅汇总矿箱内矿机温度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 矿机温度覆盖 ${coverageLabel(machineTemperatureCoverage)}`;
   }
   else if (environmentTemperatureMode) {
-    $("chart-note").textContent =
-      `${localDayRangeLabel(selectedDate)} 当日逐小时环境温度 · 对比场地环境温度与矿箱环境温度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 环境覆盖 ${coverageLabel(series.filter(item => item.environmentAvailable).length)}`;
+    const environmentCoverage = series.filter(item =>
+      item.environmentAvailable
+    ).length;
+    $("chart-note").textContent = dailyMode
+      ? `近 7 个 UTC 数据日 · 每天 1 个点 · 对比场地环境温度与矿箱环境温度，均为当日有效小时等权平均 · 横轴日期按浏览器本地时段起点展示 · 缺失日期不补 0 · 展示时区 ${TIMEZONE_SCOPE} · 有效数据日 ${environmentCoverage}/${series.length}`
+      : `${localDayRangeLabel(selectedDate)} 当日逐小时环境温度 · 对比场地环境温度与矿箱环境温度 · 固定展示 24 个小时点，缺失小时断线 · 展示时区 ${TIMEZONE_SCOPE} · 环境覆盖 ${coverageLabel(environmentCoverage)}`;
   }
   else {
     $("chart-note").textContent = dailyMode
@@ -2241,6 +2256,12 @@ function renderTrend() {
     const periodText = dailyMode
       ? `${selected?.label || ""} · 当日有效小时等权平均`
       : hourLabel(Number(selected?.key));
+    const siteScope = dailyMode
+      ? "当日有效小时场地环境温度算术平均"
+      : "该 UTC 小时场地环境原始采样值";
+    const containerScope = dailyMode
+      ? "当日有效小时矿箱环境温度算术平均"
+      : "该 UTC 小时矿箱环境原始采样值";
     $("trend-summary").innerHTML = `
       <div class="trend-stat">
         <span class="trend-stat-label">场地环境温度</span>
@@ -2249,7 +2270,7 @@ function renderTrend() {
           <span class="trend-stat-unit">°C</span>
         </span>
         <span class="trend-stat-context">${calculationContextHTML(
-          "该 UTC 小时场地环境原始采样值",
+          siteScope,
           periodText,
         )}</span>
       </div>
@@ -2260,7 +2281,7 @@ function renderTrend() {
           <span class="trend-stat-unit">°C</span>
         </span>
         <span class="trend-stat-context">${calculationContextHTML(
-          "该 UTC 小时矿箱环境原始采样值",
+          containerScope,
           periodText,
         )}</span>
       </div>`;
@@ -2426,7 +2447,7 @@ function renderHumidityTrend(series, dailyMode, selectedKey) {
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("width", width);
     svg.setAttribute("height", height);
-    svg.innerHTML = `<text class="chart-empty" x="${width / 2}" y="${height / 2}" text-anchor="middle">当日暂无可用湿度数据</text>`;
+    svg.innerHTML = `<text class="chart-empty" x="${width / 2}" y="${height / 2}" text-anchor="middle">${dailyMode ? "近 7 天暂无可用湿度数据" : "当日暂无可用湿度数据"}</text>`;
     return;
   }
 
@@ -2531,7 +2552,10 @@ function showHumidityTooltip(event) {
     ? item.periodLabel
     : hourLabel(Number(item.key));
   if (!item.environmentAvailable) {
-    tooltip.innerHTML = `<strong>环境湿度数据缺失</strong><span>${esc(dateText)}<br>该小时没有环境温湿度小时记录，曲线在此断开</span>`;
+    const missingScope = humidityTrendState.mode === "daily"
+      ? "该数据日没有环境温湿度小时记录，曲线在此断开"
+      : "该小时没有环境温湿度小时记录，曲线在此断开";
+    tooltip.innerHTML = `<strong>环境湿度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}</span>`;
   }
   else {
     tooltip.innerHTML = `<span>${esc(dateText)}</span>
@@ -2576,14 +2600,17 @@ function showTooltip(event) {
   const environmentTemperatureMode = trendState.metric === "environment"
     && trendState.environmentGroup === "environment"
     && trendState.environmentMeasure === "temperature";
+  const missingScope = trendState.mode === "daily"
+    ? "该数据日"
+    : "该小时";
   if (machineTemperatureMode && !finite(item.machineTemperature)) {
-    tooltip.innerHTML = `<strong>矿机温度数据缺失</strong><span>${esc(dateText)}<br>该小时没有可用的矿箱内矿机温度汇总</span>`;
+    tooltip.innerHTML = `<strong>矿机温度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有可用的矿箱内矿机温度汇总</span>`;
   }
   else if (environmentTemperatureMode && !item.environmentAvailable) {
-    tooltip.innerHTML = `<strong>环境温度数据缺失</strong><span>${esc(dateText)}<br>该小时没有被环境温湿度小时记录覆盖</span>`;
+    tooltip.innerHTML = `<strong>环境温度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有被环境温湿度小时记录覆盖</span>`;
   }
   else if (item.missing && trendState.metric !== "environment") {
-    tooltip.innerHTML = `<strong>矿箱数据缺失</strong><span>${esc(dateText)}<br>该小时没有被矿机小时汇总覆盖，不代表功率为 0 kW</span>`;
+    tooltip.innerHTML = `<strong>矿箱数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有被矿机小时汇总覆盖，不代表功率为 0 kW</span>`;
   }
   else if (trendState.metric === "ratio") {
     tooltip.innerHTML = `<strong>${fmtRatio(item.ratio)} W/TH</strong><span>${esc(dateText)}${esc(coverage)}<br>矿箱整体功耗比样本 ${detail.power_ratio_sample_count ?? "—"} / ${detail.machine_count ?? "—"}</span>`;
@@ -3529,6 +3556,976 @@ function closeWarehouseEnvironment() {
   warehouseEnvironmentState = null;
 }
 
+function singleAnalysisContext(site = currentSite(), date = selectedDate) {
+  return site?.data_center_id && date
+    ? `${site.data_center_id}/${date}` : "";
+}
+
+function singleAnalysisMetricDefinition(metric = singleAnalysisMetric) {
+  const definitions = {
+    temperature: {
+      key: "temperature",
+      label: "矿箱环境温度",
+      dailyLabel: "当日环境温度均值",
+      unit: "°C",
+      minimumSpan: 1.5,
+    },
+    humidity: {
+      key: "humidity",
+      label: "矿箱环境湿度",
+      dailyLabel: "当日环境湿度均值",
+      unit: "%",
+      minimumSpan: 5,
+    },
+    power: {
+      key: "power",
+      label: "矿箱功率",
+      dailyLabel: "当日矿箱平均功率",
+      unit: "kW",
+      minimumSpan: 10,
+    },
+    ratio: {
+      key: "ratio",
+      label: "矿箱小时整体功耗比",
+      dailyLabel: "当日加权整体功耗比",
+      unit: "W/TH",
+      minimumSpan: 1,
+    },
+  };
+  return definitions[metric] || definitions.temperature;
+}
+
+function singleAnalysisSupportsSevenDay(metric = singleAnalysisMetric) {
+  return metric === "temperature" || metric === "humidity";
+}
+
+function singleAnalysisSeries(metric = singleAnalysisMetric) {
+  const definition = singleAnalysisMetricDefinition(metric);
+  if (metric === "power") {
+    return [
+      {
+        key: "actual",
+        hourlyLabel: "矿箱小时实际功率",
+        dailyLabel: "当日矿箱平均功率",
+        tooltipLabel: "上报",
+        unit: "kW",
+        dash: false,
+        sampleKey: "machineSampleAt",
+      },
+      {
+        key: "meter",
+        hourlyLabel: "矿箱电表小时实测功率",
+        dailyLabel: "当日电表平均功率",
+        tooltipLabel: "电表",
+        unit: "kW",
+        dash: true,
+        sampleKey: "meterSampleAt",
+      },
+    ];
+  }
+  return [{
+    key: "value",
+    hourlyLabel: definition.label,
+    dailyLabel: definition.dailyLabel,
+    unit: definition.unit,
+    dash: false,
+    sampleKey: metric === "ratio" ? "machineSampleAt" : "environmentSampleAt",
+  }];
+}
+
+function singleAnalysisHourlyValue(entry, metric, seriesKey) {
+  if (!entry) return null;
+  const field = metric === "temperature"
+    ? entry.temperature
+    : metric === "humidity"
+      ? entry.humidity
+      : metric === "ratio"
+        ? entry.ratio
+        : seriesKey === "meter"
+          ? entry.meterPowerKw : entry.actualPowerKw;
+  return finite(field) ? Number(field) : null;
+}
+
+function singleAnalysisDailyValue(warehouse, metric, seriesKey) {
+  const daily = warehouse?.daily;
+  if (!daily) return null;
+  const field = metric === "temperature"
+    ? daily.temperature
+    : metric === "humidity"
+      ? daily.humidity
+      : metric === "ratio"
+        ? daily.ratio
+        : seriesKey === "meter"
+          ? daily.meterPowerKw : daily.actualPowerKw;
+  return finite(field) ? Number(field) : null;
+}
+
+function singleAnalysisValidHourCount(warehouse, metric, seriesKey) {
+  const daily = warehouse?.daily;
+  if (!daily) return 0;
+  if (metric === "power") {
+    return seriesKey === "meter"
+      ? daily.meterHours : daily.actualPowerHours;
+  }
+  if (metric === "ratio") return daily.ratioHours;
+  return metric === "humidity" ? daily.humidityHours : daily.temperatureHours;
+}
+
+function singleAnalysisWarehouseHasData(warehouse) {
+  return warehouse.hours.some(entry => entry && [
+    entry.temperature,
+    entry.humidity,
+    entry.actualPowerKw,
+    entry.meterPowerKw,
+    entry.ratio,
+  ].some(value => finite(value)));
+}
+
+function singleAnalysisBuildWarehouse(warehouseId, warehouseName) {
+  return {
+    warehouseId,
+    warehouseName,
+    hours: Array.from({ length: expectedHoursPerDay }, () => null),
+    daily: {
+      temperature: null,
+      humidity: null,
+      actualPowerKw: null,
+      meterPowerKw: null,
+      ratio: null,
+      temperatureHours: 0,
+      humidityHours: 0,
+      actualPowerHours: 0,
+      meterHours: 0,
+      ratioHours: 0,
+    },
+  };
+}
+
+function singleAnalysisAverage(values) {
+  const valid = values.filter(value => finite(value)).map(Number);
+  return valid.length
+    ? valid.reduce((total, value) => total + value, 0) / valid.length : null;
+}
+
+function singleAnalysisPayloadState(payload, site, date) {
+  const prefix = compactDate(date);
+  const warehouseMap = new Map();
+  for (const warehouse of warehouses.filter(item =>
+    item.data_center_id === site.data_center_id
+  )) {
+    warehouseMap.set(
+      warehouse.warehouse_id,
+      singleAnalysisBuildWarehouse(
+        warehouse.warehouse_id,
+        warehouse.warehouse_name,
+      ),
+    );
+  }
+  for (const row of payload?.warehouse_rows || []) {
+    const hourText = String(row.hour ?? "");
+    if (row.data_center_id !== site.data_center_id
+      || !hourText.startsWith(prefix)) {
+      continue;
+    }
+    const hourIndex = Number(hourText.slice(-2));
+    if (!Number.isInteger(hourIndex)
+      || hourIndex < 0 || hourIndex >= expectedHoursPerDay) {
+      continue;
+    }
+    if (!warehouseMap.has(row.warehouse_id)) {
+      warehouseMap.set(
+        row.warehouse_id,
+        singleAnalysisBuildWarehouse(
+          row.warehouse_id,
+          row.warehouse_name || row.warehouse_id,
+        ),
+      );
+    }
+    const warehouse = warehouseMap.get(row.warehouse_id);
+    if (!warehouse.warehouseName && row.warehouse_name) {
+      warehouse.warehouseName = row.warehouse_name;
+    }
+    const validPowerSum = finite(row.power_ratio_valid_power_sum_w)
+      ? Number(row.power_ratio_valid_power_sum_w) : null;
+    const validHashrateSum = finite(row.power_ratio_valid_hashrate_sum_ths)
+      ? Number(row.power_ratio_valid_hashrate_sum_ths) : null;
+    warehouse.hours[hourIndex] = {
+      hour: Number(row.hour),
+      temperature: finite(row.container_environment_temperature_c)
+        ? Number(row.container_environment_temperature_c) : null,
+      humidity: finite(row.container_environment_humidity_percent)
+        ? Number(row.container_environment_humidity_percent) : null,
+      actualPowerKw: finite(row.actual_power_kw)
+        ? Number(row.actual_power_kw) : null,
+      meterPowerKw: finite(row.meter_power_kw)
+        ? Number(row.meter_power_kw) : null,
+      ratio: finite(row.power_ratio_overall_w_per_th)
+        ? Number(row.power_ratio_overall_w_per_th) : null,
+      validPowerW: validPowerSum,
+      validHashrateThs: validHashrateSum,
+      sampleCount: finite(row.power_ratio_sample_count)
+        ? Number(row.power_ratio_sample_count) : null,
+      environmentSampleAt: row.container_environment_sampled_at || null,
+      machineSampleAt: row.machine_recorded_at || null,
+      meterSampleAt: row.meter_recorded_at || null,
+    };
+  }
+
+  const output = [...warehouseMap.values()];
+  for (const warehouse of output) {
+    const entries = warehouse.hours.filter(Boolean);
+    const ratioPower = entries.reduce(
+      (total, entry) => total + (finite(entry.validPowerW)
+        ? Number(entry.validPowerW) : 0),
+      0,
+    );
+    const ratioHashrate = entries.reduce(
+      (total, entry) => total + (finite(entry.validHashrateThs)
+        ? Number(entry.validHashrateThs) : 0),
+      0,
+    );
+    warehouse.daily = {
+      temperature: singleAnalysisAverage(
+        entries.map(entry => entry.temperature),
+      ),
+      humidity: singleAnalysisAverage(
+        entries.map(entry => entry.humidity),
+      ),
+      actualPowerKw: singleAnalysisAverage(
+        entries.map(entry => entry.actualPowerKw),
+      ),
+      meterPowerKw: singleAnalysisAverage(
+        entries.map(entry => entry.meterPowerKw),
+      ),
+      ratio: ratioHashrate > 0 ? ratioPower / ratioHashrate : null,
+      temperatureHours: entries.filter(entry =>
+        finite(entry.temperature)
+      ).length,
+      humidityHours: entries.filter(entry =>
+        finite(entry.humidity)
+      ).length,
+      actualPowerHours: entries.filter(entry =>
+        finite(entry.actualPowerKw)
+      ).length,
+      meterHours: entries.filter(entry =>
+        finite(entry.meterPowerKw)
+      ).length,
+      ratioHours: entries.filter(entry =>
+        finite(entry.ratio)
+      ).length,
+    };
+  }
+  output.sort((a, b) =>
+    a.warehouseName.localeCompare(b.warehouseName, "zh-CN", {
+      numeric: true,
+      sensitivity: "base",
+    })
+  );
+  return {
+    contextKey: `${site.data_center_id}/${date}`,
+    siteId: site.data_center_id,
+    siteName: site.data_center_name,
+    date,
+    warehouses: output,
+    hoveredIndex: null,
+  };
+}
+
+function singleAnalysisSevenDayDates(site = currentSite(), date = selectedDate) {
+  return [...(site?.available_dates || [])]
+    .filter(item => item <= date)
+    .sort()
+    .slice(-7);
+}
+
+function singleAnalysisSevenDayWarehouse(date, warehouseId) {
+  return singleAnalysisSevenDayState?.statesByDate?.[date]?.warehouses?.find(
+    warehouse => warehouse.warehouseId === warehouseId,
+  ) || null;
+}
+
+function singleAnalysisSevenDayValue(
+  date,
+  warehouseId,
+  metric = singleAnalysisMetric,
+  seriesKey = "value",
+) {
+  return singleAnalysisDailyValue(
+    singleAnalysisSevenDayWarehouse(date, warehouseId),
+    metric,
+    seriesKey,
+  );
+}
+
+function ensureSingleAnalysisSevenDayData() {
+  const site = currentSite();
+  const contextKey = singleAnalysisContext(site, selectedDate);
+  if (!site || !contextKey) return;
+  if (singleAnalysisSevenDayState?.contextKey === contextKey
+    || singleAnalysisSevenDayLoadingKey === contextKey) {
+    return;
+  }
+
+  const requestedDates = singleAnalysisSevenDayDates(site, selectedDate);
+  if (!requestedDates.length) {
+    singleAnalysisSevenDayState = {
+      contextKey,
+      dates: [],
+      statesByDate: {},
+      error: "当前场地没有近 7 天可用数据",
+    };
+    renderSingleAnalysis();
+    return;
+  }
+
+  const requestVersion = ++singleAnalysisSevenDayRequestVersion;
+  singleAnalysisSevenDayLoadingKey = contextKey;
+  Promise.all(requestedDates.map(date =>
+    loadDayTrend(site.data_center_id, date)
+      .then(payload => ({
+        date,
+        state: singleAnalysisPayloadState(payload, site, date),
+      }))
+      .catch(error => {
+        console.error(error);
+        return { date, state: null };
+      })
+  )).then(results => {
+    if (requestVersion !== singleAnalysisSevenDayRequestVersion
+      || singleAnalysisContextKey !== contextKey) return;
+    const statesByDate = Object.fromEntries(
+      results
+        .filter(result => result.state)
+        .map(result => [result.date, result.state]),
+    );
+    singleAnalysisSevenDayState = {
+      contextKey,
+      dates: requestedDates,
+      statesByDate,
+      error: Object.keys(statesByDate).length
+        ? "" : "近 7 天数据读取失败，请稍后重试",
+    };
+    singleAnalysisSevenDayLoadingKey = "";
+    if (singleAnalysisMode === "seven-day") renderSingleAnalysis();
+  });
+}
+
+function renderSingleAnalysisLoading(message) {
+  $("single-analysis-title").textContent = "单箱分析";
+  $("single-analysis-meta").textContent = message;
+  $("single-analysis-options").innerHTML =
+    `<p class="single-analysis-state">${esc(message)}</p>`;
+  $("single-analysis-selected-summary").textContent = "正在加载…";
+  $("single-analysis-legend").innerHTML = "";
+  $("single-analysis-note").textContent = "";
+  $("single-analysis-tooltip").hidden = true;
+  $("single-analysis-chart").innerHTML =
+    `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">${esc(message)}</text>`;
+}
+
+function ensureSingleAnalysisData() {
+  const site = currentSite();
+  const contextKey = singleAnalysisContext(site, selectedDate);
+  if (!site || !contextKey) return;
+  if (singleAnalysisContextKey !== contextKey) {
+    singleAnalysisContextKey = contextKey;
+    singleAnalysisState = null;
+    singleAnalysisLoadingKey = "";
+    singleAnalysisAutoSelectPending = true;
+    singleAnalysisHiddenIds.clear();
+    singleAnalysisSevenDayState = null;
+    singleAnalysisSevenDayLoadingKey = "";
+    singleAnalysisSevenDayRequestVersion++;
+    for (const warehouseId of [...singleAnalysisSelectedIds]) {
+      const belongsToSite = warehouses.some(warehouse =>
+        warehouse.data_center_id === site.data_center_id
+        && warehouse.warehouse_id === warehouseId
+      );
+      if (!belongsToSite) singleAnalysisSelectedIds.delete(warehouseId);
+    }
+  }
+  if (singleAnalysisState?.contextKey === contextKey
+    || singleAnalysisLoadingKey === contextKey) {
+    return;
+  }
+
+  const requestVersion = ++singleAnalysisRequestVersion;
+  singleAnalysisLoadingKey = contextKey;
+  renderSingleAnalysisLoading("正在读取当日矿箱小时数据…");
+  loadDayTrend(site.data_center_id, selectedDate)
+    .then(payload => {
+      if (requestVersion !== singleAnalysisRequestVersion
+        || singleAnalysisContextKey !== contextKey) return;
+      const state = singleAnalysisPayloadState(
+        payload,
+        currentSite(),
+        selectedDate,
+      );
+      const validIds = new Set(state.warehouses.map(item => item.warehouseId));
+      for (const warehouseId of [...singleAnalysisSelectedIds]) {
+        if (!validIds.has(warehouseId)) {
+          singleAnalysisSelectedIds.delete(warehouseId);
+          singleAnalysisHiddenIds.delete(warehouseId);
+        }
+      }
+      if (singleAnalysisAutoSelectPending) {
+        for (const warehouse of state.warehouses) {
+          if (singleAnalysisWarehouseHasData(warehouse)) {
+            singleAnalysisSelectedIds.add(warehouse.warehouseId);
+          }
+        }
+      }
+      singleAnalysisAutoSelectPending = false;
+      singleAnalysisState = state;
+      singleAnalysisLoadingKey = "";
+      renderSingleAnalysis();
+      if (singleAnalysisMode === "seven-day"
+        && singleAnalysisSupportsSevenDay()) {
+        ensureSingleAnalysisSevenDayData();
+      }
+    })
+    .catch(error => {
+      if (requestVersion !== singleAnalysisRequestVersion
+        || singleAnalysisContextKey !== contextKey) return;
+      singleAnalysisLoadingKey = "";
+      renderSingleAnalysisLoading("单箱小时数据读取失败，请稍后重试");
+      $("single-analysis-meta").textContent =
+        `${currentSite()?.data_center_name || "当前场地"} · 数据读取失败`;
+      console.error(error);
+    });
+}
+
+function singleAnalysisSelectedWarehouses() {
+  if (!singleAnalysisState) return [];
+  const byId = new Map(singleAnalysisState.warehouses.map(warehouse =>
+    [warehouse.warehouseId, warehouse]
+  ));
+  return [...singleAnalysisSelectedIds]
+    .map(warehouseId => byId.get(warehouseId))
+    .filter(Boolean);
+}
+
+function singleAnalysisVisibleWarehouses() {
+  return singleAnalysisSelectedWarehouses().filter(warehouse =>
+    !singleAnalysisHiddenIds.has(warehouse.warehouseId)
+  );
+}
+
+function singleAnalysisColor(warehouseId) {
+  if (!singleAnalysisState) return palette[0];
+  const index = singleAnalysisState.warehouses.findIndex(warehouse =>
+    warehouse.warehouseId === warehouseId
+  );
+  return warehouseEnvironmentColor(
+    Math.max(0, index),
+    singleAnalysisState.warehouses.length,
+  );
+}
+
+function renderSingleAnalysisOptions() {
+  if (!singleAnalysisState) return;
+  const query = $("single-analysis-search").value.trim().toLowerCase();
+  const filtered = singleAnalysisState.warehouses.filter(warehouse =>
+    warehouse.warehouseName.toLowerCase().includes(query)
+  );
+  if (!filtered.length) {
+    $("single-analysis-options").innerHTML =
+      `<p class="single-analysis-state">没有匹配的矿箱</p>`;
+    return;
+  }
+  $("single-analysis-options").innerHTML = filtered.map(warehouse => {
+    const selected = singleAnalysisSelectedIds.has(warehouse.warehouseId);
+    const hours = warehouse.hours.filter(Boolean).length;
+    const hasData = singleAnalysisWarehouseHasData(warehouse);
+    return `<label class="single-analysis-option${selected ? " is-selected" : ""}">
+      <input type="checkbox" data-single-analysis-id="${esc(warehouse.warehouseId)}"
+        ${selected ? "checked" : ""}>
+      <i style="--series-color:${singleAnalysisColor(warehouse.warehouseId)}"></i>
+      <span>${esc(warehouse.warehouseName)}</span>
+      <small>${hasData ? `${hours}/24 小时有数据` : "当日无数据"}</small>
+    </label>`;
+  }).join("");
+}
+
+function renderSingleAnalysisSelected() {
+  const selected = singleAnalysisSelectedWarehouses();
+  $("single-analysis-selected-summary").textContent = selected.length
+    ? `已选 ${selected.length} 个 · ${selected.map(item =>
+        item.warehouseName
+      ).join("、")}`
+    : "未选择矿箱";
+}
+
+function renderSingleAnalysisLegend() {
+  const selected = singleAnalysisSelectedWarehouses();
+  if (!selected.length) {
+    $("single-analysis-legend").innerHTML = "";
+    return;
+  }
+  const warehouseLegend = selected.map(warehouse => {
+    const hidden = singleAnalysisHiddenIds.has(warehouse.warehouseId);
+    return `<button type="button"
+      class="single-analysis-legend-toggle${hidden ? " is-hidden" : ""}"
+      data-single-analysis-visibility-id="${esc(warehouse.warehouseId)}"
+      aria-pressed="${hidden ? "false" : "true"}"
+      title="${hidden ? "点击恢复" : "点击隐藏"}${esc(warehouse.warehouseName)}">
+      <i style="--series-color:${singleAnalysisColor(warehouse.warehouseId)}"></i>
+      ${esc(warehouse.warehouseName)}
+    </button>`;
+  }).join("");
+  const seriesLegend = singleAnalysisMetric === "power"
+    ? `<span><i class="solid"></i>矿机上报实际功率</span>
+       <span><i class="dashed"></i>电表实测功率</span>`
+    : "";
+  $("single-analysis-legend").innerHTML =
+    `${warehouseLegend}${seriesLegend}`;
+}
+
+function singleAnalysisHourForIndex(index) {
+  return Number(
+    `${compactDate(singleAnalysisState.date)}${String(index).padStart(2, "0")}`,
+  );
+}
+
+function renderSingleAnalysisTooltip(
+  selected,
+  x,
+  width,
+  height,
+  pad,
+  plotH,
+) {
+  const tooltip = $("single-analysis-tooltip");
+  const index = Number.isInteger(singleAnalysisState.hoveredIndex)
+    ? singleAnalysisState.hoveredIndex : null;
+  if (index == null) {
+    tooltip.hidden = true;
+    return;
+  }
+  const series = singleAnalysisSeries(singleAnalysisMetric);
+  const rows = selected.map(warehouse => {
+    const readings = series.map(item => {
+      const mode = singleAnalysisMetricMode();
+      const value = mode === "daily"
+        ? singleAnalysisDailyValue(warehouse, singleAnalysisMetric, item.key)
+        : mode === "seven-day"
+          ? singleAnalysisSevenDayValue(
+              singleAnalysisSevenDayState.dates[index],
+              warehouse.warehouseId,
+              singleAnalysisMetric,
+              item.key,
+            )
+          : singleAnalysisHourlyValue(
+              warehouse.hours[index],
+              singleAnalysisMetric,
+              item.key,
+            );
+      return `<span class="single-analysis-tooltip-reading${value == null ? " is-missing" : ""}">
+        ${item.tooltipLabel ? `<small>${esc(item.tooltipLabel)}</small>` : ""}
+        <b>${fmt(value)} ${esc(item.unit)}</b>
+      </span>`;
+    }).join("");
+    return `<div class="single-analysis-tooltip-item"
+      style="--series-color:${singleAnalysisColor(warehouse.warehouseId)}">
+      <div class="single-analysis-tooltip-name">
+        <i></i><strong>${esc(warehouse.warehouseName)}</strong>
+        <span class="single-analysis-tooltip-values">${readings}</span>
+      </div>
+    </div>`;
+  }).join("");
+  const heading = singleAnalysisMode === "daily"
+    ? "当日统计"
+    : singleAnalysisMode === "seven-day"
+      ? `近 7 天日均 · ${shortDate(
+          singleAnalysisSevenDayState.dates[index]
+        )}`
+      : `UTC ${utcHourText(singleAnalysisHourForIndex(index))}`;
+  const local = singleAnalysisMode === "daily"
+    ? `浏览器本地日期 ${localDayRangeLabel(singleAnalysisState.date)}`
+    : singleAnalysisMode === "seven-day"
+      ? `浏览器本地日期 ${localDayRangeLabel(
+          singleAnalysisSevenDayState.dates[index]
+        )}`
+      : `浏览器本地 ${hourLabel(singleAnalysisHourForIndex(index))}`;
+  tooltip.classList.toggle("is-many", selected.length > 8);
+  tooltip.classList.toggle("is-multi", series.length > 1);
+  tooltip.innerHTML = `<div class="single-analysis-tooltip-head">
+      <span>${esc(heading)}</span>
+      <small>${esc(local)}</small>
+    </div><div class="single-analysis-tooltip-grid">${rows}</div>`;
+  tooltip.hidden = false;
+  tooltip.style.left = "0px";
+  tooltip.style.top = "0px";
+  const svg = $("single-analysis-chart");
+  const displayedWidth = svg.getBoundingClientRect().width || width;
+  const displayedHeight = svg.getBoundingClientRect().height || height;
+  const tooltipWidth = tooltip.offsetWidth;
+  const tooltipHeight = tooltip.offsetHeight;
+  const anchorX = x(index) * displayedWidth / width;
+  const anchorY = (pad.top + plotH * 0.34) * displayedHeight / height;
+  const preferredLeft = anchorX + tooltipWidth + 28 < displayedWidth
+    ? anchorX + 12 : anchorX - tooltipWidth - 12;
+  tooltip.style.left = `${Math.max(
+    10,
+    Math.min(displayedWidth - tooltipWidth - 10, preferredLeft),
+  )}px`;
+  tooltip.style.top = `${Math.max(
+    10,
+    Math.min(displayedHeight - tooltipHeight - 10, anchorY - 20),
+  )}px`;
+}
+
+function singleAnalysisMetricMode() {
+  return singleAnalysisMode;
+}
+
+function renderSingleAnalysisChart() {
+  const svg = $("single-analysis-chart");
+  const selected = singleAnalysisSelectedWarehouses();
+  if (!selected.length) {
+    $("single-analysis-tooltip").hidden = true;
+    svg.innerHTML =
+      `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">选择矿箱后显示曲线</text>`;
+    return;
+  }
+  const visible = singleAnalysisVisibleWarehouses();
+  if (!visible.length) {
+    $("single-analysis-tooltip").hidden = true;
+    svg.innerHTML =
+      `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">已隐藏全部矿箱，点击图例恢复</text>`;
+    return;
+  }
+  const mode = singleAnalysisMode;
+  const definition = singleAnalysisMetricDefinition(singleAnalysisMetric);
+  const series = singleAnalysisSeries(singleAnalysisMetric);
+  const sevenDayState = singleAnalysisSevenDayState?.contextKey
+    === singleAnalysisContext() ? singleAnalysisSevenDayState : null;
+  if (mode === "seven-day" && !sevenDayState?.dates?.length) {
+    const message = sevenDayState?.error
+      || (singleAnalysisSevenDayLoadingKey === singleAnalysisContext()
+        ? "正在读取近 7 天日均数据…"
+        : "正在准备近 7 天日均数据…");
+    $("single-analysis-tooltip").hidden = true;
+    svg.innerHTML =
+      `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">${esc(message)}</text>`;
+    return;
+  }
+  const sevenDates = mode === "seven-day" ? sevenDayState.dates : [];
+  const values = [];
+  if (mode === "hourly") {
+    for (const warehouse of visible) {
+      for (const entry of warehouse.hours) {
+        for (const item of series) {
+          const value = singleAnalysisHourlyValue(
+            entry,
+            singleAnalysisMetric,
+            item.key,
+          );
+          if (value != null) values.push(value);
+        }
+      }
+    }
+  } else if (mode === "daily") {
+    for (const warehouse of visible) {
+      for (const item of series) {
+        const value = singleAnalysisDailyValue(
+          warehouse,
+          singleAnalysisMetric,
+          item.key,
+        );
+        if (value != null) values.push(value);
+      }
+    }
+  } else {
+    for (const date of sevenDates) {
+      for (const warehouse of visible) {
+        for (const item of series) {
+          const value = singleAnalysisSevenDayValue(
+            date,
+            warehouse.warehouseId,
+            singleAnalysisMetric,
+            item.key,
+          );
+          if (value != null) values.push(value);
+        }
+      }
+    }
+  }
+  if (!values.length) {
+    $("single-analysis-tooltip").hidden = true;
+    svg.innerHTML =
+      `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">所选矿箱没有可绘制的${esc(definition.label)}数据</text>`;
+    return;
+  }
+
+  const width = Math.max(320, svg.parentElement.clientWidth);
+  const height = 380;
+  const pad = { left: 62, right: 20, top: 24, bottom: 42 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const span = Math.max(high - low, definition.minimumSpan);
+  const allowZero = ["power", "humidity", "ratio"].includes(singleAnalysisMetric);
+  const minValue = allowZero
+    ? Math.max(0, low - span * 0.18)
+    : low - span * 0.18;
+  const maxValue = high + span * 0.18;
+  const safeRange = Math.max(maxValue - minValue, definition.minimumSpan);
+  const x = mode === "hourly"
+    ? index => pad.left + plotW * index / (expectedHoursPerDay - 1)
+    : index => {
+        const count = mode === "daily" ? visible.length : sevenDates.length;
+        return pad.left + plotW * (count <= 1 ? 0.5 : index / (count - 1));
+      };
+  const y = value => pad.top
+    + plotH * (1 - (value - minValue) / safeRange);
+  const grid = [0, 1, 2, 3, 4].map(index => {
+    const value = maxValue - safeRange * index / 4;
+    const yPos = pad.top + plotH * index / 4;
+    return `<line class="single-analysis-grid" x1="${pad.left}"
+        x2="${width - pad.right}" y1="${yPos}" y2="${yPos}"/>
+      <text class="single-analysis-axis" x="0" y="${yPos + 3}">${fmt(value)} ${esc(definition.unit)}</text>`;
+  }).join("");
+  const missingBands = mode === "hourly"
+    ? Array.from({ length: expectedHoursPerDay }, (_, index) => {
+        const hasValue = visible.some(warehouse =>
+          series.some(item =>
+            singleAnalysisHourlyValue(
+              warehouse.hours[index],
+              singleAnalysisMetric,
+              item.key,
+            ) != null
+          )
+        );
+        if (hasValue) return "";
+        const half = plotW / (expectedHoursPerDay - 1) / 2;
+        return `<rect class="single-analysis-missing"
+          x="${Math.max(pad.left, x(index) - half)}" y="${pad.top}"
+          width="${Math.max(1, half * 2)}" height="${plotH}"/>`;
+      }).join("")
+    : "";
+  const bars = [];
+  const paths = [];
+  const points = [];
+  if (mode === "daily") {
+    const baseY = pad.top + plotH;
+    const groupWidth = plotW / Math.max(1, visible.length);
+    const barWidth = Math.min(30, groupWidth * 0.24);
+    visible.forEach((warehouse, warehouseIndex) => {
+      const color = singleAnalysisColor(warehouse.warehouseId);
+      series.forEach((item, seriesIndex) => {
+        const value = singleAnalysisDailyValue(
+          warehouse,
+          singleAnalysisMetric,
+          item.key,
+        );
+        if (value == null) return;
+        const offset = (seriesIndex - (series.length - 1) / 2)
+          * (barWidth + 4);
+        const center = x(warehouseIndex) + offset;
+        bars.push(`<rect class="single-analysis-bar${item.dash ? " is-meter" : ""}"
+          x="${center - barWidth / 2}" y="${y(value)}"
+          width="${barWidth}" height="${Math.max(1, baseY - y(value))}"
+          rx="2" style="--series-color:${color}"/>`);
+        points.push(`<circle class="single-analysis-point"
+          cx="${center}" cy="${y(value)}" r="3.2"
+          style="fill:${color}"/>`);
+      });
+    });
+  } else if (mode === "seven-day") {
+    visible.forEach(warehouse => {
+      const color = singleAnalysisColor(warehouse.warehouseId);
+      series.forEach(item => {
+        const itemPoints = sevenDates.map((date, index) => {
+          const value = singleAnalysisSevenDayValue(
+            date,
+            warehouse.warehouseId,
+            singleAnalysisMetric,
+            item.key,
+          );
+          return value == null ? null : [x(index), y(value)];
+        });
+        chartSegments(itemPoints).forEach(segment => {
+          if (segment.length > 1) {
+            paths.push(`<path class="single-analysis-line${item.dash ? " is-meter" : ""}"
+              d="${chartPath(segment)}" style="stroke:${color}"/>`);
+          }
+          segment.forEach(point => {
+            points.push(`<circle class="single-analysis-point"
+              cx="${point[0]}" cy="${point[1]}" r="3"
+              style="fill:${color}"/>`);
+          });
+        });
+      });
+    });
+  } else {
+    visible.forEach(warehouse => {
+      const color = singleAnalysisColor(warehouse.warehouseId);
+      series.forEach(item => {
+        const itemPoints = warehouse.hours.map((entry, index) => {
+          const value = singleAnalysisHourlyValue(
+            entry,
+            singleAnalysisMetric,
+            item.key,
+          );
+          return value == null ? null : [x(index), y(value)];
+        });
+        chartSegments(itemPoints).forEach(segment => {
+          if (segment.length > 1) {
+            paths.push(`<path class="single-analysis-line${item.dash ? " is-meter" : ""}"
+              d="${chartPath(segment)}" style="stroke:${color}"/>`);
+          }
+          segment.forEach(point => {
+            points.push(`<circle class="single-analysis-point"
+              cx="${point[0]}" cy="${point[1]}" r="2.8"
+              style="fill:${color}"/>`);
+          });
+        });
+      });
+    });
+  }
+  const hoveredIndex = Number.isInteger(singleAnalysisState.hoveredIndex)
+    ? singleAnalysisState.hoveredIndex : null;
+  const selectedLine = hoveredIndex == null ? ""
+    : `<line class="single-analysis-selected-line"
+        x1="${x(hoveredIndex)}" x2="${x(hoveredIndex)}"
+        y1="${pad.top}" y2="${pad.top + plotH}"/>`;
+  const pointCount = mode === "hourly"
+    ? expectedHoursPerDay
+    : mode === "daily" ? visible.length : sevenDates.length;
+  const tokenWidth = pointCount <= 1
+    ? plotW : plotW / (pointCount - 1);
+  const hits = Array.from(
+    { length: pointCount },
+    (_, index) => {
+      const left = Math.max(pad.left, x(index) - tokenWidth / 2);
+      const right = Math.min(width - pad.right, x(index) + tokenWidth / 2);
+      const label = mode === "daily"
+        ? visible[index].warehouseName
+        : mode === "seven-day"
+          ? `${shortDate(sevenDates[index])} 日均`
+          : hourLabel(singleAnalysisHourForIndex(index));
+      return `<rect class="single-analysis-hit"
+        data-single-analysis-index="${index}" x="${left}" y="${pad.top}"
+        width="${Math.max(1, right - left)}" height="${plotH}"
+        tabindex="0" role="button"
+        aria-label="${esc(label)}"/>`;
+    },
+  ).join("");
+  const xLabels = mode === "hourly"
+    ? [0, 6, 12, 18, 23].map(index =>
+        `<text class="single-analysis-hour" x="${x(index)}" y="${height - 12}"
+          text-anchor="${index === 0 ? "start" : index === 23 ? "end" : "middle"}">${localHourClockLabel(singleAnalysisHourForIndex(index))}</text>`
+      ).join("")
+    : mode === "daily"
+      ? visible.map((warehouse, index) =>
+        `<text class="single-analysis-hour" x="${x(index)}" y="${height - 12}"
+          text-anchor="middle">${esc(warehouse.warehouseName)}</text>`
+        ).join("")
+      : sevenDates.map((date, index) =>
+        `<text class="single-analysis-hour" x="${x(index)}" y="${height - 12}"
+          text-anchor="${index === 0 ? "start" : index === sevenDates.length - 1 ? "end" : "middle"}">${esc(shortDate(date))}</text>`
+        ).join("");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.innerHTML = `${missingBands}${grid}${bars.join("")}${paths.join("")}
+    ${points.join("")}${selectedLine}${xLabels}${hits}`;
+  renderSingleAnalysisTooltip(visible, x, width, height, pad, plotH);
+}
+
+function renderSingleAnalysis() {
+  if (!singleAnalysisState
+    || singleAnalysisState.contextKey !== singleAnalysisContext()) {
+    return;
+  }
+  if (singleAnalysisMode === "seven-day"
+    && !singleAnalysisSupportsSevenDay()) {
+    singleAnalysisMode = "daily";
+  }
+  const state = singleAnalysisState;
+  document.querySelectorAll("[data-single-analysis-metric]").forEach(button => {
+    button.setAttribute(
+      "aria-pressed",
+      button.dataset.singleAnalysisMetric === singleAnalysisMetric
+        ? "true" : "false",
+    );
+  });
+  document.querySelectorAll("[data-single-analysis-mode]").forEach(button => {
+    const mode = button.dataset.singleAnalysisMode;
+    const supported = mode !== "seven-day"
+      || singleAnalysisSupportsSevenDay();
+    button.hidden = !supported;
+    button.setAttribute(
+      "aria-pressed",
+      mode === singleAnalysisMode
+        ? "true" : "false",
+    );
+  });
+  const definition = singleAnalysisMetricDefinition();
+  $("single-analysis-title").textContent =
+    `${state.siteName} · 单箱对比`;
+  $("single-analysis-meta").textContent =
+    `${localDayRangeLabel(state.date)} · UTC 数据日 ${state.date} · 展示时区 ${TIMEZONE_SCOPE}`;
+  renderSingleAnalysisOptions();
+  renderSingleAnalysisSelected();
+  renderSingleAnalysisLegend();
+  const notes = singleAnalysisMode === "daily"
+    ? [
+      "当日统计：温度、湿度、实际功率和电表功率按有效小时算术平均。",
+      "功耗比按有效小时功率汇总 ÷ 有效算力汇总计算，不直接平均小时功耗比。",
+    ]
+    : singleAnalysisMode === "seven-day"
+      ? [
+        "近 7 天日均：每个点为该矿箱当日有效小时的平均值，最多展示截至所选日期的 7 个可用 UTC 数据日。",
+        "温度、湿度按当日有效小时计算算术平均；缺失日期不补 0，折线在该日期断开。",
+      ]
+      : [
+        "逐小时趋势固定展示 24 个 UTC 小时槽，并按浏览器本地时区标注时间。",
+        "缺失小时不补 0，折线在该小时断开。",
+      ];
+  const sampleNote = singleAnalysisMetric === "temperature"
+    || singleAnalysisMetric === "humidity"
+    ? "温湿度使用矿箱环境原始小时采样。"
+    : singleAnalysisMetric === "power"
+      ? "实线为矿机上报小时实际功率，虚线为电表小时实测功率。"
+      : "功耗比悬浮提示会显示采样时间和有效样本口径。";
+  notes.push(sampleNote, `当前指标：${definition.label}。`);
+  $("single-analysis-note").innerHTML = notes.map((note, index) =>
+    `<span>（${index + 1}）${esc(note)}</span>`
+  ).join("");
+  renderSingleAnalysisChart();
+  iconize();
+}
+
+function singleAnalysisHover(index) {
+  const pointCount = singleAnalysisMode === "hourly"
+    ? expectedHoursPerDay
+    : singleAnalysisMode === "daily"
+      ? singleAnalysisSelectedWarehouses().length
+      : singleAnalysisSevenDayState?.contextKey === singleAnalysisContext()
+        ? singleAnalysisSevenDayState.dates.length
+        : 0;
+  if (!singleAnalysisState
+    || !Number.isInteger(index)
+    || index < 0
+    || index >= pointCount
+    || singleAnalysisState.hoveredIndex === index) {
+    return;
+  }
+  singleAnalysisState.hoveredIndex = index;
+  renderSingleAnalysisChart();
+}
+
+function clearSingleAnalysisHover() {
+  if (!singleAnalysisState || singleAnalysisState.hoveredIndex == null) {
+    return;
+  }
+  singleAnalysisState.hoveredIndex = null;
+  renderSingleAnalysisChart();
+}
+
 function detailContextKey(context) {
   return `${context.dataCenterId}/${compactDate(context.date)}/${context.warehouseId}`;
 }
@@ -4450,6 +5447,100 @@ document.querySelectorAll("[data-environment-measure]").forEach(button => {
     renderTrend();
   };
 });
+document.querySelectorAll("[data-single-analysis-metric]").forEach(button => {
+  button.onclick = () => {
+    singleAnalysisMetric = button.dataset.singleAnalysisMetric;
+    if (singleAnalysisMode === "seven-day"
+      && !singleAnalysisSupportsSevenDay()) {
+      singleAnalysisMode = "daily";
+    }
+    if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+    renderSingleAnalysis();
+  };
+});
+document.querySelectorAll("[data-single-analysis-mode]").forEach(button => {
+  button.onclick = () => {
+    singleAnalysisMode = button.dataset.singleAnalysisMode;
+    if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+    renderSingleAnalysis();
+    if (singleAnalysisMode === "seven-day") {
+      ensureSingleAnalysisSevenDayData();
+    }
+  };
+});
+$("single-analysis-search").oninput = renderSingleAnalysisOptions;
+$("single-analysis-options").onchange = event => {
+  const checkbox = event.target.closest("[data-single-analysis-id]");
+  if (!checkbox || !singleAnalysisState) return;
+  const warehouseId = checkbox.dataset.singleAnalysisId;
+  if (checkbox.checked) {
+    singleAnalysisSelectedIds.add(warehouseId);
+  } else if (!checkbox.checked) {
+    singleAnalysisSelectedIds.delete(warehouseId);
+    singleAnalysisHiddenIds.delete(warehouseId);
+  }
+  singleAnalysisState.hoveredIndex = null;
+  renderSingleAnalysis();
+};
+$("single-analysis-select-available").onclick = () => {
+  if (!singleAnalysisState) return;
+  singleAnalysisSelectedIds.clear();
+  singleAnalysisHiddenIds.clear();
+  for (const warehouse of singleAnalysisState.warehouses) {
+    if (singleAnalysisWarehouseHasData(warehouse)) {
+      singleAnalysisSelectedIds.add(warehouse.warehouseId);
+    }
+  }
+  singleAnalysisState.hoveredIndex = null;
+  renderSingleAnalysis();
+};
+$("single-analysis-clear").onclick = () => {
+  singleAnalysisSelectedIds.clear();
+  singleAnalysisHiddenIds.clear();
+  if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+  renderSingleAnalysis();
+};
+$("single-analysis-legend").addEventListener("click", event => {
+  const button = event.target.closest("[data-single-analysis-visibility-id]");
+  if (!button || !singleAnalysisState) return;
+  const warehouseId = button.dataset.singleAnalysisVisibilityId;
+  if (singleAnalysisHiddenIds.has(warehouseId)) {
+    singleAnalysisHiddenIds.delete(warehouseId);
+  } else {
+    singleAnalysisHiddenIds.add(warehouseId);
+  }
+  singleAnalysisState.hoveredIndex = null;
+  renderSingleAnalysisLegend();
+  renderSingleAnalysisChart();
+});
+document.addEventListener("click", event => {
+  const picker = $("single-analysis-picker");
+  if (picker.open && !picker.contains(event.target)) {
+    picker.open = false;
+  }
+});
+$("single-analysis-chart").addEventListener("pointermove", event => {
+  const target = event.target.closest("[data-single-analysis-index]");
+  if (target) singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+});
+$("single-analysis-chart").addEventListener("pointerleave", clearSingleAnalysisHover);
+$("single-analysis-chart").addEventListener("focusin", event => {
+  const target = event.target.closest("[data-single-analysis-index]");
+  if (target) singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+});
+$("single-analysis-chart").addEventListener("focusout", event => {
+  if (!event.relatedTarget
+    || !$("single-analysis-chart").contains(event.relatedTarget)) {
+    clearSingleAnalysisHover();
+  }
+});
+$("single-analysis-chart").addEventListener("keydown", event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target.closest("[data-single-analysis-index]");
+  if (!target) return;
+  event.preventDefault();
+  singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+});
 $("detail-search").oninput = renderDetail;
 $("detail-content").addEventListener("click", event => {
   const button = event.target.closest("[data-detail-sort]");
@@ -4509,6 +5600,7 @@ $("detail-content").addEventListener("dragend", () => {
 });
 window.addEventListener("resize", () => {
   if (dayData) renderTrend();
+  if (singleAnalysisState) renderSingleAnalysisChart();
   if ($("meter-trend").open && meterTrendState?.hours) {
     renderMeterTrendChart(meterTrendState);
   }
