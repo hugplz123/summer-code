@@ -4149,12 +4149,33 @@ function renderSingleAnalysisTooltip(
       </div>
     </div>`;
   }).join("");
+  const sevenDayDate = singleAnalysisMode === "seven-day"
+    ? singleAnalysisSevenDayState.dates[index] : null;
+  const sevenDayHourCounts = sevenDayDate
+    ? selected.map(warehouse => singleAnalysisValidHourCount(
+        singleAnalysisSevenDayWarehouse(
+          sevenDayDate,
+          warehouse.warehouseId,
+        ),
+        singleAnalysisMetric,
+        series[0].key,
+      ))
+    : [];
+  const sevenDayCoverage = sevenDayHourCounts.length
+    ? (() => {
+        const minimum = Math.min(...sevenDayHourCounts);
+        const maximum = Math.max(...sevenDayHourCounts);
+        return minimum === maximum
+          ? `${minimum}/${expectedHoursPerDay}`
+          : `${minimum}–${maximum}/${expectedHoursPerDay}`;
+      })()
+    : "";
+  const sevenDayCoverageLabel = sevenDayCoverage
+    ? ` · 有效小时 ${sevenDayCoverage}` : "";
   const heading = singleAnalysisMode === "daily"
     ? "当日统计"
     : singleAnalysisMode === "seven-day"
-      ? `近 7 天日均 · ${shortDate(
-          singleAnalysisSevenDayState.dates[index]
-        )}`
+      ? `近 7 天日均 · ${shortDate(sevenDayDate)}${sevenDayCoverageLabel}`
       : `UTC ${utcHourText(singleAnalysisHourForIndex(index))}`;
   const local = singleAnalysisMode === "daily"
     ? `浏览器本地日期 ${localDayRangeLabel(singleAnalysisState.date)}`
