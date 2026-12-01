@@ -4253,23 +4253,47 @@ function renderSingleAnalysisTooltip(
   const series = singleAnalysisSeries(singleAnalysisMetric);
   const tooltipSelected = singleAnalysisMode === "daily"
     ? selected.slice(index, index + 1) : selected;
-  const rows = tooltipSelected.map(warehouse => {
-    const readings = series.map(item => {
-      const mode = singleAnalysisMetricMode();
-      const value = mode === "daily"
-        ? singleAnalysisDailyValue(warehouse, singleAnalysisMetric, item.key)
-        : mode === "seven-day"
-          ? singleAnalysisSevenDayValue(
-              singleAnalysisSevenDayState.dates[index],
-              warehouse.warehouseId,
-              singleAnalysisMetric,
-              item.key,
-            )
-          : singleAnalysisHourlyValue(
-              warehouse.hours[index],
-              singleAnalysisMetric,
-              item.key,
-            );
+  const mode = singleAnalysisMetricMode();
+  const tooltipItems = tooltipSelected.map(warehouse => ({
+    warehouse,
+    values: series.map(item => mode === "daily"
+      ? singleAnalysisDailyValue(warehouse, singleAnalysisMetric, item.key)
+      : mode === "seven-day"
+        ? singleAnalysisSevenDayValue(
+            singleAnalysisSevenDayState.dates[index],
+            warehouse.warehouseId,
+            singleAnalysisMetric,
+            item.key,
+          )
+        : singleAnalysisHourlyValue(
+            warehouse.hours[index],
+            singleAnalysisMetric,
+            item.key,
+          )),
+  }));
+  tooltipItems.sort((left, right) => {
+    const leftValue = left.values[0];
+    const rightValue = right.values[0];
+    if (leftValue == null || rightValue == null) {
+      if (leftValue == null && rightValue == null) {
+        return left.warehouse.warehouseName.localeCompare(
+          right.warehouse.warehouseName,
+          "zh-CN",
+          { numeric: true },
+        );
+      }
+      return leftValue == null ? 1 : -1;
+    }
+    return rightValue - leftValue
+      || left.warehouse.warehouseName.localeCompare(
+        right.warehouse.warehouseName,
+        "zh-CN",
+        { numeric: true },
+      );
+  });
+  const rows = tooltipItems.map(({ warehouse, values }) => {
+    const readings = series.map((item, itemIndex) => {
+      const value = values[itemIndex];
       return `<span class="single-analysis-tooltip-reading${value == null ? " is-missing" : ""}">
         ${item.tooltipLabel ? `<small>${esc(item.tooltipLabel)}</small>` : ""}
         <b>${fmt(value)} ${esc(item.unit)}</b>
