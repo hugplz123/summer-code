@@ -214,7 +214,7 @@ if (-not $NoPublish) {
         }
 
         Push-Dashboard $git
-        Write-Host "Published: https://hugplz123.github.io/miner-dashboard/" `
+        Write-Host "Published: https://hugplz123.github.io/summer-code/" `
             -ForegroundColor Green
     }
     else {
@@ -225,4 +225,4 @@ if (-not $NoPublish) {
 Write-Host ""
 Write-Host "Done through $latestDate." -ForegroundColor Green
 Write-Host "Local preview: http://127.0.0.1:8765/"
-Write-Host "Online dashboard: https://hugplz123.github.io/miner-dashboard/"
+Write-Host "Online dashboard: https://hugplz123.github.io/summer-code/"
