@@ -203,8 +203,11 @@ let singleAnalysisSevenDayState = null;
 let singleAnalysisSevenDayLoadingKey = "";
 let singleAnalysisSevenDayRequestVersion = 0;
 let detailDragState = null;
+let coverageDialogRequestVersion = 0;
+let coverageBadgeRequestVersion = 0;
 const hourCache = new Map();
 const dayTrendCache = new Map();
+const coverageBadgeCache = new Map();
 const singleAnalysisSummaryCache = new Map();
 const detailSummaryCache = new Map();
 const detailMachineCache = new Map();
@@ -800,41 +803,251 @@ function missingHoursHTML(warehouse) {
     .join("");
 }
 
-function openCoverageDialog() {
-  const site = currentSite();
-  const daily = dailyFor(selectedDate, site);
-  const { completeWarehouses, totalWarehouses } = coverageParts(daily, site);
-  const incomplete = incompleteWarehouseRows(site, selectedDate);
-  const partial = incomplete.filter(warehouse => warehouse.observedHours > 0);
-  const noData = incomplete.filter(warehouse => warehouse.observedHours === 0);
-  $("coverage-dialog-title").textContent = `${site?.data_center_name || ""} · 矿箱完整性`;
+function coverageSourceState(label, coveredHours, expectedHourList, key) {
+  const coveredSet = new Set(coveredHours);
+  const missingHours = expectedHourList.filter(hour => !coveredSet.has(hour));
+  return {
+    key,
+    label,
+    coveredHours: expectedHourList.length - missingHours.length,
+    expectedHours: expectedHourList.length,
+    missingHours,
+  };
+}
+
+function sourceCoverageForDay(payload, site = currentSite(), date = selectedDate) {
+  const prefix = compactDate(date);
+  const expectedHours = Number(
+    dailyFor(date, site)?.expected_hours ?? expectedHoursPerDay,
+  ) || expectedHoursPerDay;
+  const expectedHourList = Array.from({ length: expectedHours }, (_, index) =>
+    utcHourIndex(date, index)
+  );
+  const rowsByWarehouse = new Map();
+  for (const row of payload?.warehouse_rows || []) {
+    if (row.data_center_id !== site?.data_center_id
+      || !String(row.hour ?? "").startsWith(prefix)) {
+      continue;
+    }
+    if (!rowsByWarehouse.has(row.warehouse_id)) {
+      rowsByWarehouse.set(row.warehouse_id, []);
+    }
+    rowsByWarehouse.get(row.warehouse_id).push(row);
+  }
+
+  const siteWarehouses = warehouses.filter(warehouse =>
+    warehouse.data_center_id === site?.data_center_id
+  );
+  const all = siteWarehouses.map(warehouse => {
+    const rows = rowsByWarehouse.get(warehouse.warehouse_id) || [];
+    const hoursWhere = predicate => rows
+      .filter(predicate)
+      .map(row => Number(row.hour));
+    const sources = [
+      coverageSourceState(
+        "矿机上报",
+        hoursWhere(hasMachineData),
+        expectedHourList,
+        "machine",
+      ),
+      coverageSourceState(
+        "电表数据",
+        hoursWhere(hasMeterData),
+        expectedHourList,
+        "meter",
+      ),
+      coverageSourceState(
+        "矿箱温度",
+        hoursWhere(row => finite(row.container_environment_temperature_c)),
+        expectedHourList,
+        "temperature",
+      ),
+      coverageSourceState(
+        "矿箱湿度",
+        hoursWhere(row => finite(row.container_environment_humidity_percent)),
+        expectedHourList,
+        "humidity",
+      ),
+    ];
+    const missingSources = sources.filter(source =>
+      source.missingHours.length > 0
+    );
+    return {
+      ...warehouse,
+      sources,
+      missingSources,
+      missingHoursTotal: sources.reduce(
+        (total, source) => total + source.missingHours.length,
+        0,
+      ),
+      complete: missingSources.length === 0,
+    };
+  });
+  const incomplete = all
+    .filter(warehouse => !warehouse.complete)
+    .sort((left, right) =>
+      right.missingHoursTotal - left.missingHoursTotal
+      || left.warehouse_name.localeCompare(
+        right.warehouse_name, undefined, { numeric: true },
+      )
+    );
+  const sourceMissing = key => all.filter(warehouse =>
+    warehouse.sources.find(source => source.key === key)?.missingHours.length
+  ).length;
+  return {
+    date,
+    expectedHours,
+    all,
+    incomplete,
+    completeCount: all.length - incomplete.length,
+    totalCount: all.length,
+    machineMissingCount: sourceMissing("machine"),
+    meterMissingCount: sourceMissing("meter"),
+    temperatureMissingCount: sourceMissing("temperature"),
+    humidityMissingCount: sourceMissing("humidity"),
+  };
+}
+
+function loadCoverageBadgeState(site, date) {
+  const cacheKey = `${site?.data_center_id}/${date}`;
+  if (coverageBadgeCache.has(cacheKey)) {
+    return coverageBadgeCache.get(cacheKey);
+  }
+  const promise = loadDayTrend(site.data_center_id, date)
+    .then(payload => sourceCoverageForDay(payload, site, date));
+  coverageBadgeCache.set(cacheKey, promise);
+  promise.catch(() => coverageBadgeCache.delete(cacheKey));
+  return promise;
+}
+
+async function updateCoverageBadge(daily, site) {
+  const date = selectedDate;
+  const requestVersion = ++coverageBadgeRequestVersion;
+  try {
+    const state = await loadCoverageBadgeState(site, date);
+    if (requestVersion !== coverageBadgeRequestVersion
+      || currentSite()?.data_center_id !== site.data_center_id
+      || selectedDate !== date) {
+      return;
+    }
+    const element = $("coverage");
+    const complete = state.completeCount === state.totalCount;
+    const ratio = element.querySelector("[data-coverage-ratio]");
+    const status = element.querySelector(".coverage-copy-main > strong");
+    if (ratio) ratio.textContent = `${state.completeCount}/${state.totalCount}`;
+    if (status) status.textContent = complete ? "四类数据完整" : "四类数据不完整";
+    element.classList.toggle("complete", complete);
+    element.classList.toggle("incomplete", !complete);
+    element.dataset.complete = complete ? "true" : "false";
+  } catch (error) {
+    if (requestVersion !== coverageBadgeRequestVersion) return;
+    const ratio = $("coverage").querySelector("[data-coverage-ratio]");
+    if (ratio) ratio.textContent = `—/${daily?.warehouse_count ?? site.warehouse_count ?? "—"}`;
+    console.error(error);
+  }
+}
+
+function coverageDialogLoading(site, date) {
+  $("coverage-dialog-title").textContent =
+    `${site?.data_center_name || ""} · 矿箱完整性`;
   $("coverage-dialog-meta").textContent =
-    `${localDayRangeLabel(selectedDate)} · UTC 数据日 ${selectedDate} · 完整矿箱 ${completeWarehouses ?? "—"}/${totalWarehouses ?? "—"} · `
-    + "按矿机小时数据覆盖判定；0 小时表示当日无数据";
+    `${localDayRangeLabel(date)} · UTC 数据日 ${date} · `
+    + "正在汇总矿机、电表、矿箱温度与矿箱湿度四项小时数据…";
+  $("coverage-dialog-summary").innerHTML = "";
+  $("coverage-dialog-content").innerHTML = `
+    <div class="coverage-dialog-loading">
+      <span class="loading-spinner" aria-hidden="true"></span>
+      <strong>正在核对四类小时数据</strong>
+      <span>矿机上报、电表、矿箱温度、矿箱湿度</span>
+    </div>`;
+}
+
+function renderSourceCoverageDialog(state, site = currentSite()) {
+  $("coverage-dialog-title").textContent =
+    `${site?.data_center_name || ""} · 矿箱完整性`;
+  $("coverage-dialog-meta").textContent =
+    `${localDayRangeLabel(state.date)} · UTC 数据日 ${state.date} · `
+    + `四类数据均完整 ${state.completeCount}/${state.totalCount} 箱 · `
+    + "完整指矿机、电表、矿箱温度和矿箱湿度均覆盖全部小时";
   $("coverage-dialog-summary").innerHTML = `
-    <div><span>完整矿箱</span><strong>${esc(completeWarehouses ?? "—")}/${esc(totalWarehouses ?? "—")}</strong></div>
-    <div><span>部分小时缺失</span><strong>${fmt(partial.length, 0)}</strong></div>
-    <div><span>当日无数据</span><strong>${fmt(noData.length, 0)}</strong></div>`;
-  $("coverage-dialog-content").innerHTML = incomplete.length
-    ? `<div class="coverage-warehouse-grid">${incomplete.map(warehouse => `
-        <article class="coverage-warehouse-item" data-state="${warehouse.observedHours ? "partial" : "empty"}">
-          <div class="coverage-warehouse-head">
-            <strong>${esc(warehouse.warehouse_name)}</strong>
-            <span>${warehouse.observedHours}/${warehouse.expectedHours} 小时</span>
-            <em>${warehouse.observedHours ? "部分小时缺失" : "当日无数据"}</em>
-          </div>
-          <p>缺失小时（浏览器本地时间）</p>
-          <div class="coverage-missing-hours">${missingHoursHTML(warehouse)}</div>
-        </article>`).join("")}</div>`
-    : `<div class="coverage-all-complete"><i data-lucide="circle-check"></i><strong>全部矿箱数据完整</strong><span>${localDayRangeLabel(selectedDate)} 的 ${totalWarehouses ?? "—"} 个矿箱均覆盖 ${daily?.expected_hours ?? expectedHoursPerDay} 小时。</span></div>`;
-  $("coverage-dialog").showModal();
+    <div><span>四类数据完整</span><strong>${state.completeCount}/${state.totalCount}</strong></div>
+    <div><span>存在数据缺失</span><strong>${state.incomplete.length}</strong></div>
+    <div><span>矿机数据缺失</span><strong>${state.machineMissingCount}</strong></div>
+    <div><span>电表数据缺失</span><strong>${state.meterMissingCount}</strong></div>
+    <div><span>矿箱温度缺失</span><strong>${state.temperatureMissingCount}</strong></div>
+    <div><span>矿箱湿度缺失</span><strong>${state.humidityMissingCount}</strong></div>`;
+
+  $("coverage-dialog-content").innerHTML = state.incomplete.length
+    ? `<div class="coverage-warehouse-grid">${state.incomplete.map(warehouse => {
+        const sourceValue = key => {
+          const source = warehouse.sources.find(item => item.key === key);
+          return `${source?.coveredHours ?? 0}/${source?.expectedHours ?? state.expectedHours}`;
+        };
+        return `
+          <article class="coverage-warehouse-item" data-state="partial">
+            <div class="coverage-warehouse-head">
+              <strong>${esc(warehouse.warehouse_name)}</strong>
+              <span>矿机 ${sourceValue("machine")} · 电表 ${sourceValue("meter")} · 温 ${sourceValue("temperature")} · 湿 ${sourceValue("humidity")}</span>
+              <em>${warehouse.missingSources.length} 项数据缺失</em>
+            </div>
+            <div class="coverage-source-list">
+              ${warehouse.missingSources.map(source => `
+                <section class="coverage-source-item" data-source="${source.key}">
+                  <div class="coverage-source-head">
+                    <strong>${esc(source.label)}</strong>
+                    <span>${source.coveredHours}/${source.expectedHours} 小时</span>
+                    <em>缺失 ${source.missingHours.length} 小时</em>
+                  </div>
+                  <div class="coverage-missing-hours">${missingHoursHTML(source)}</div>
+                </section>`).join("")}
+            </div>
+          </article>`;
+      }).join("")}</div>`
+    : `<div class="coverage-all-complete"><i data-lucide="circle-check"></i><strong>全部矿箱数据完整</strong><span>${localDayRangeLabel(state.date)} 的 ${state.totalCount} 个矿箱均覆盖矿机、电表、温度和湿度 ${state.expectedHours} 小时。</span></div>`;
+}
+
+async function openCoverageDialog() {
+  const site = currentSite();
+  if (!site) return;
+  const date = selectedDate;
+  const requestVersion = ++coverageDialogRequestVersion;
+  coverageDialogLoading(site, date);
+  if (!$("coverage-dialog").open) $("coverage-dialog").showModal();
   iconize();
+  try {
+    const payload = await loadDayTrend(site.data_center_id, date);
+    if (requestVersion !== coverageDialogRequestVersion
+      || !$("coverage-dialog").open
+      || currentSite()?.data_center_id !== site.data_center_id
+      || selectedDate !== date) {
+      return;
+    }
+    renderSourceCoverageDialog(
+      sourceCoverageForDay(payload, site, date),
+      site,
+    );
+    iconize();
+  } catch (error) {
+    if (requestVersion !== coverageDialogRequestVersion
+      || !$("coverage-dialog").open) {
+      return;
+    }
+    $("coverage-dialog-meta").textContent =
+      `${localDayRangeLabel(date)} · UTC 数据日 ${date} · 数据读取失败`;
+    $("coverage-dialog-summary").innerHTML = "";
+    $("coverage-dialog-content").innerHTML = `
+      <div class="coverage-dialog-error">
+        <strong>无法读取当日矿箱小时数据</strong>
+        <span>请关闭弹窗后重试。</span>
+      </div>`;
+    console.error(error);
+  }
 }
 
 function siteCoverageLabel(daily, site = currentSite()) {
   const { observed, expected, completeWarehouses, totalWarehouses } =
     coverageParts(daily, site);
-  return `运行 ${coverageLabel(observed, expected)} · 完整 ${completeWarehouses ?? "—"}/${totalWarehouses ?? "—"} 箱`;
+  return `运行 ${coverageLabel(observed, expected)} · 矿机上报覆盖 ${completeWarehouses ?? "—"}/${totalWarehouses ?? "—"} 箱`;
 }
 
 function populateSiteSelector() {
@@ -854,7 +1067,7 @@ function populateDates(preferredDate) {
     const fullTitle =
       `UTC 数据日 ${date} · ${localDayRangeLabel(date)} · `
       + `运行 ${coverageLabel(observed, expected)} · `
-      + `完整 ${completeWarehouses ?? "—"}/${totalWarehouses ?? "—"} 箱`;
+      + `矿机上报覆盖 ${completeWarehouses ?? "—"}/${totalWarehouses ?? "—"} 箱`;
     return `<option value="${esc(date)}" title="${esc(fullTitle)}">${esc(compactLocalDayRange(date))}</option>`;
   }).join("");
   if (!dates.length) return;
@@ -1092,8 +1305,7 @@ function detailAvailable() {
 function renderCoverage(daily, site, lark) {
   const expected = daily?.expected_hours ?? expectedHoursPerDay;
   const observed = daily?.hours_with_data ?? daily?.hours?.length ?? hours.length;
-  const { completeWarehouses, totalWarehouses } = coverageParts(daily, site);
-  const incompleteWarehouses = incompleteWarehouseRows(site, selectedDate);
+  const { totalWarehouses } = coverageParts(daily, site);
   const partialWarehouses = daily?.incomplete_warehouse_count || 0;
   const warehousesWithoutData = daily?.warehouses_without_data || 0;
   const minimumHours = daily?.min_warehouse_hours;
@@ -1137,15 +1349,15 @@ function renderCoverage(daily, site, lark) {
     </div>
     <div class="coverage-actions">
       <div class="coverage-ratio">
-        <span>完整矿箱</span>
-        <strong>${esc(completeWarehouses ?? "—")}/${esc(totalWarehouses ?? "—")}</strong>
+        <span>四类数据完整</span>
+        <strong data-coverage-ratio>—/${esc(totalWarehouses ?? "—")}</strong>
       </div>
-      <button type="button" class="coverage-detail-button" data-open-coverage aria-haspopup="dialog" title="查看不完整矿箱及缺失小时">
-        ${incompleteWarehouses.length ? "查看不完整矿箱" : "查看完整性"}
-        ${incompleteWarehouses.length ? `<b>${fmt(incompleteWarehouses.length, 0)}</b>` : ""}
+      <button type="button" class="coverage-detail-button" data-open-coverage aria-haspopup="dialog" title="查看矿机、电表、温度和湿度的小时缺失情况">
+        查看四类数据完整性
         <i data-lucide="list-checks"></i>
       </button>
     </div>`;
+  updateCoverageBadge(daily, site);
 }
 
 function larkPanelHTML(row) {
@@ -5513,6 +5725,9 @@ $("warehouse-environment-close").onclick = closeWarehouseEnvironment;
 $("coverage-dialog-close").onclick = () => $("coverage-dialog").close();
 $("coverage-dialog").addEventListener("click", event => {
   if (event.target === $("coverage-dialog")) $("coverage-dialog").close();
+});
+$("coverage-dialog").addEventListener("close", () => {
+  coverageDialogRequestVersion++;
 });
 function hoverMeterTrendHourFromChart(target) {
   if (!meterTrendState?.hours || !target) return;
