@@ -205,6 +205,8 @@ let singleAnalysisSevenDayRequestVersion = 0;
 let detailDragState = null;
 let coverageDialogRequestVersion = 0;
 let coverageBadgeRequestVersion = 0;
+let coverageDialogState = null;
+let coverageDialogFilter = null;
 const hourCache = new Map();
 const dayTrendCache = new Map();
 const coverageBadgeCache = new Map();
@@ -948,6 +950,7 @@ async function updateCoverageBadge(daily, site) {
 }
 
 function coverageDialogLoading(site, date) {
+  coverageDialogState = null;
   $("coverage-dialog-title").textContent =
     `${site?.data_center_name || ""} · 矿箱完整性`;
   $("coverage-dialog-meta").textContent =
@@ -962,7 +965,88 @@ function coverageDialogLoading(site, date) {
     </div>`;
 }
 
+const COVERAGE_SOURCE_FILTERS = [
+  { key: "machine", label: "矿机数据缺失" },
+  { key: "meter", label: "电表数据缺失" },
+  { key: "temperature", label: "矿箱温度缺失" },
+  { key: "humidity", label: "矿箱湿度缺失" },
+];
+
+function coverageFilterRows(state, sourceKey) {
+  return state.all
+    .map(warehouse => ({
+      warehouse,
+      source: warehouse.sources.find(source => source.key === sourceKey),
+    }))
+    .filter(row => row.source?.missingHours.length)
+    .sort((left, right) =>
+      right.source.missingHours.length - left.source.missingHours.length
+      || left.warehouse.warehouse_name.localeCompare(
+        right.warehouse.warehouse_name, undefined, { numeric: true },
+      )
+    );
+}
+
+function renderCoverageDialogContent(state) {
+  if (!state.incomplete.length) {
+    $("coverage-dialog-content").innerHTML = `
+      <div class="coverage-all-complete">
+        <i data-lucide="circle-check"></i>
+        <strong>全部矿箱数据完整</strong>
+        <span>${localDayRangeLabel(state.date)} 的 ${state.totalCount} 个矿箱均覆盖矿机、电表、温度和湿度 ${state.expectedHours} 小时。</span>
+      </div>`;
+    return;
+  }
+  if (!coverageDialogFilter) {
+    $("coverage-dialog-content").innerHTML = `
+      <div class="coverage-filter-prompt">
+        <i data-lucide="mouse-pointer-click"></i>
+        <strong>选择上方一类缺失数据查看矿箱</strong>
+      </div>`;
+    return;
+  }
+
+  const config = COVERAGE_SOURCE_FILTERS.find(item =>
+    item.key === coverageDialogFilter
+  );
+  const rows = coverageFilterRows(state, coverageDialogFilter);
+  if (!rows.length) {
+    $("coverage-dialog-content").innerHTML = `
+      <div class="coverage-filter-empty">
+        <i data-lucide="circle-check"></i>
+        <strong>${esc(config?.label || "该类数据")}：无缺失矿箱</strong>
+      </div>`;
+    return;
+  }
+  const missingHoursTotal = rows.reduce(
+    (total, row) => total + row.source.missingHours.length,
+    0,
+  );
+  $("coverage-dialog-content").innerHTML = `
+    <div class="coverage-filter-heading">
+      <strong>${esc(config?.label || "数据缺失")}</strong>
+      <span>${rows.length} 个矿箱 · 共缺失 ${missingHoursTotal} 个小时</span>
+    </div>
+    <div class="coverage-warehouse-grid">${rows.map(({ warehouse, source }) => `
+      <article class="coverage-warehouse-item" data-state="partial">
+        <div class="coverage-warehouse-head">
+          <strong>${esc(warehouse.warehouse_name)}</strong>
+          <em>缺失 ${source.missingHours.length} 小时</em>
+        </div>
+        <div class="coverage-source-list">
+          <section class="coverage-source-item" data-source="${source.key}">
+            <div class="coverage-source-head">
+              <strong>${esc(source.label)}</strong>
+              <span>覆盖 ${source.coveredHours}/${source.expectedHours} 小时</span>
+            </div>
+            <div class="coverage-missing-hours">${missingHoursHTML(source)}</div>
+          </section>
+        </div>
+      </article>`).join("")}</div>`;
+}
+
 function renderSourceCoverageDialog(state, site = currentSite()) {
+  coverageDialogState = state;
   $("coverage-dialog-title").textContent =
     `${site?.data_center_name || ""} · 矿箱完整性`;
   $("coverage-dialog-meta").textContent =
@@ -972,38 +1056,23 @@ function renderSourceCoverageDialog(state, site = currentSite()) {
   $("coverage-dialog-summary").innerHTML = `
     <div><span>四类数据完整</span><strong>${state.completeCount}/${state.totalCount}</strong></div>
     <div><span>存在数据缺失</span><strong>${state.incomplete.length}</strong></div>
-    <div><span>矿机数据缺失</span><strong>${state.machineMissingCount}</strong></div>
-    <div><span>电表数据缺失</span><strong>${state.meterMissingCount}</strong></div>
-    <div><span>矿箱温度缺失</span><strong>${state.temperatureMissingCount}</strong></div>
-    <div><span>矿箱湿度缺失</span><strong>${state.humidityMissingCount}</strong></div>`;
+    ${COVERAGE_SOURCE_FILTERS.map(item => {
+      const count = {
+        machine: state.machineMissingCount,
+        meter: state.meterMissingCount,
+        temperature: state.temperatureMissingCount,
+        humidity: state.humidityMissingCount,
+      }[item.key];
+      const active = coverageDialogFilter === item.key;
+      return `
+        <button type="button" class="coverage-summary-filter${active ? " is-active" : ""}${count ? "" : " is-empty"}"
+          data-coverage-filter="${item.key}" aria-pressed="${active}"
+          title="${active ? "取消筛选" : `查看${item.label}矿箱`}">
+          <span><i data-lucide="list-filter" aria-hidden="true"></i>${item.label}</span><strong>${count}</strong>
+        </button>`;
+    }).join("")}`;
 
-  $("coverage-dialog-content").innerHTML = state.incomplete.length
-    ? `<div class="coverage-warehouse-grid">${state.incomplete.map(warehouse => {
-        const sourceValue = key => {
-          const source = warehouse.sources.find(item => item.key === key);
-          return `${source?.coveredHours ?? 0}/${source?.expectedHours ?? state.expectedHours}`;
-        };
-        return `
-          <article class="coverage-warehouse-item" data-state="partial">
-            <div class="coverage-warehouse-head">
-              <strong>${esc(warehouse.warehouse_name)}</strong>
-              <span>矿机 ${sourceValue("machine")} · 电表 ${sourceValue("meter")} · 温 ${sourceValue("temperature")} · 湿 ${sourceValue("humidity")}</span>
-              <em>${warehouse.missingSources.length} 项数据缺失</em>
-            </div>
-            <div class="coverage-source-list">
-              ${warehouse.missingSources.map(source => `
-                <section class="coverage-source-item" data-source="${source.key}">
-                  <div class="coverage-source-head">
-                    <strong>${esc(source.label)}</strong>
-                    <span>${source.coveredHours}/${source.expectedHours} 小时</span>
-                    <em>缺失 ${source.missingHours.length} 小时</em>
-                  </div>
-                  <div class="coverage-missing-hours">${missingHoursHTML(source)}</div>
-                </section>`).join("")}
-            </div>
-          </article>`;
-      }).join("")}</div>`
-    : `<div class="coverage-all-complete"><i data-lucide="circle-check"></i><strong>全部矿箱数据完整</strong><span>${localDayRangeLabel(state.date)} 的 ${state.totalCount} 个矿箱均覆盖矿机、电表、温度和湿度 ${state.expectedHours} 小时。</span></div>`;
+  renderCoverageDialogContent(state);
 }
 
 async function openCoverageDialog() {
@@ -1011,6 +1080,7 @@ async function openCoverageDialog() {
   if (!site) return;
   const date = selectedDate;
   const requestVersion = ++coverageDialogRequestVersion;
+  coverageDialogFilter = null;
   coverageDialogLoading(site, date);
   if (!$("coverage-dialog").open) $("coverage-dialog").showModal();
   iconize();
@@ -5726,8 +5796,27 @@ $("coverage-dialog-close").onclick = () => $("coverage-dialog").close();
 $("coverage-dialog").addEventListener("click", event => {
   if (event.target === $("coverage-dialog")) $("coverage-dialog").close();
 });
+$("coverage-dialog-summary").addEventListener("click", event => {
+  const button = event.target.closest("[data-coverage-filter]");
+  if (!button || !coverageDialogState) return;
+  const selected = button.dataset.coverageFilter;
+  coverageDialogFilter = coverageDialogFilter === selected ? null : selected;
+  $("coverage-dialog-summary").querySelectorAll("[data-coverage-filter]")
+    .forEach(item => {
+      const active = item.dataset.coverageFilter === coverageDialogFilter;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-pressed", String(active));
+      item.title = active
+        ? "取消筛选"
+        : `查看${item.querySelector("span")?.textContent || "该类"}矿箱`;
+    });
+  renderCoverageDialogContent(coverageDialogState);
+  iconize();
+});
 $("coverage-dialog").addEventListener("close", () => {
   coverageDialogRequestVersion++;
+  coverageDialogState = null;
+  coverageDialogFilter = null;
 });
 function hoverMeterTrendHourFromChart(target) {
   if (!meterTrendState?.hours || !target) return;

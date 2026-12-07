@@ -1008,6 +1008,43 @@ dialog::backdrop { background: #1d302d66; }
   align-items: baseline; justify-content: space-between; gap: 6px;
   background: #f8faf9;
 }
+.coverage-dialog-summary > button {
+  min-width: 0; min-height: 0; padding: 12px 10px; display: flex;
+  align-items: baseline; justify-content: space-between; gap: 6px;
+  border: 0; border-radius: 0; background: #f8faf9; text-align: left;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.coverage-dialog-summary > button:hover { background: #eff5f2; }
+.coverage-dialog-summary > button.is-active {
+  background: var(--filter-bg, var(--green-soft));
+  box-shadow: inset 0 -3px var(--filter-accent, var(--green));
+}
+.coverage-dialog-summary > button[data-coverage-filter="machine"] {
+  --filter-accent: #9a6a1c;
+  --filter-bg: #fbf0d8;
+}
+.coverage-dialog-summary > button[data-coverage-filter="meter"] {
+  --filter-accent: #486f93;
+  --filter-bg: #e7f0f7;
+}
+.coverage-dialog-summary > button[data-coverage-filter="temperature"] {
+  --filter-accent: #b45e46;
+  --filter-bg: #f8e9e4;
+}
+.coverage-dialog-summary > button[data-coverage-filter="humidity"] {
+  --filter-accent: #3f7f78;
+  --filter-bg: #e2f1ed;
+}
+.coverage-dialog-summary > button.is-empty strong { color: #96a29f; }
+.coverage-dialog-summary > button > span {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.coverage-dialog-summary > button svg {
+  width: 12px; height: 12px; color: var(--filter-accent, #6d7d78);
+}
+.coverage-dialog-summary > button.is-active > span {
+  color: #263d38; font-weight: 600;
+}
 .coverage-dialog-summary span {
   color: var(--muted); font-size: 11px; white-space: nowrap;
 }
@@ -1016,6 +1053,15 @@ dialog::backdrop { background: #1d302d66; }
   white-space: nowrap;
 }
 .coverage-dialog-content { margin-top: 16px; }
+.coverage-filter-heading {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; margin-bottom: 10px; padding: 10px 12px;
+  border: 1px solid #dce5e2; border-radius: 5px; background: #f8faf9;
+}
+.coverage-filter-heading > strong { color: #29473f; font-size: 13px; }
+.coverage-filter-heading > span {
+  color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+}
 .coverage-warehouse-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
 }
@@ -1116,6 +1162,16 @@ dialog::backdrop { background: #1d302d66; }
 }
 .coverage-all-complete svg { width: 28px; height: 28px; }
 .coverage-all-complete span { color: var(--muted); font-size: 11px; }
+.coverage-filter-prompt,
+.coverage-filter-empty {
+  min-height: 120px; display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 8px; border: 1px solid #dce5e2;
+  border-radius: 5px; background: #f8faf9; color: #3e5d55; text-align: center;
+}
+.coverage-filter-prompt svg,
+.coverage-filter-empty svg { width: 24px; height: 24px; color: #538073; }
+.coverage-filter-prompt strong,
+.coverage-filter-empty strong { font-size: 12px; }
 #detail-metrics.metrics {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
