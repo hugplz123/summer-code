@@ -106,6 +106,29 @@ function utcHourIndex(date, index) {
   return Number(`${compactDate(date)}${String(index).padStart(2, "0")}`);
 }
 
+function utcDateStringFromHour(hour) {
+  const text = String(hour ?? "").padStart(10, "0");
+  return /^\d{10}$/.test(text)
+    ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`
+    : "";
+}
+
+function utcHourKeyFromDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null;
+  return Number([
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, "0"),
+    String(date.getUTCDate()).padStart(2, "0"),
+    String(date.getUTCHours()).padStart(2, "0"),
+  ].join(""));
+}
+
+function localWallClockHourKey(localDate, localHour) {
+  const [year, month, day] = String(localDate).split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return utcHourKeyFromDate(new Date(year, month - 1, day, localHour));
+}
+
 function localDayRangeLabel(date) {
   const [year, month, day] = String(date).split("-").map(Number);
   if (!year || !month || !day) return String(date);
@@ -144,6 +167,14 @@ function applyDisplayTimezoneLabels() {
   $("timezone-badge").textContent = `近 7 天 · ${TIMEZONE_SCOPE}`;
   $("date-label-text").textContent = `日期 · ${DISPLAY_TIMEZONE_LABEL}`;
   $("hour-label-text").textContent = `小时 · ${DISPLAY_TIMEZONE_LABEL}`;
+  $("combined-trend-start-date-text").textContent =
+    `开始日期 · 浏览器本地（${DISPLAY_TIMEZONE_LABEL}）`;
+  $("combined-trend-end-date-text").textContent =
+    `结束日期 · 浏览器本地（${DISPLAY_TIMEZONE_LABEL}）`;
+  $("combined-trend-start-hour-text").textContent =
+    `开始小时 · 浏览器本地（${DISPLAY_TIMEZONE_LABEL}）`;
+  $("combined-trend-end-hour-text").textContent =
+    `结束小时 · 浏览器本地（${DISPLAY_TIMEZONE_LABEL}）`;
   $("timezone-footer").textContent =
     `展示时间按浏览器本地时区（${TIMEZONE_SCOPE}）；UTC 小时仅用于数据存储。`;
   $("date").title = `按浏览器本地时区 ${TIMEZONE_SCOPE} 展示 UTC 数据日`;
@@ -202,6 +233,12 @@ let singleAnalysisAutoSelectPending = false;
 let singleAnalysisSevenDayState = null;
 let singleAnalysisSevenDayLoadingKey = "";
 let singleAnalysisSevenDayRequestVersion = 0;
+let combinedTrendMode = "daily";
+let combinedTrendScope = "site";
+let combinedTrendWarehouseId = "";
+let combinedTrendState = null;
+let combinedTrendHoverIndex = null;
+let combinedTrendRequestVersion = 0;
 let detailDragState = null;
 let coverageDialogRequestVersion = 0;
 let coverageBadgeRequestVersion = 0;
@@ -2195,6 +2232,577 @@ function hourlySeries() {
   });
 }
 
+function combinedTrendPanelDefinitions(scope = combinedTrendScope) {
+  const siteScope = scope !== "warehouse";
+  return [
+    {
+      key: "temperature",
+      label: "温度",
+      unit: "°C",
+      height: 96,
+      digits: 1,
+      minSpan: 1,
+      paddingRatio: 0.14,
+    },
+    {
+      key: "humidity",
+      label: "湿度",
+      unit: "%",
+      height: 76,
+      digits: 0,
+      minSpan: 2,
+      paddingRatio: 0.14,
+      min: 0,
+      max: 100,
+    },
+    {
+      key: "power",
+      label: siteScope ? "负荷" : "单箱功率",
+      unit: siteScope ? "MW" : "kW",
+      height: 102,
+      digits: 2,
+      minSpan: siteScope ? 0.1 : 1,
+      paddingRatio: 0.1,
+      min: 0,
+    },
+    {
+      key: "ratio",
+      label: "功耗比",
+      unit: "W/TH",
+      height: 80,
+      digits: 2,
+      minSpan: 0.3,
+      paddingRatio: 0.16,
+      min: 0,
+    },
+  ];
+}
+
+function combinedTrendDefinitionsForScope(scope = combinedTrendScope) {
+  const siteScope = scope !== "warehouse";
+  const powerFactor = siteScope ? 0.001 : 1;
+  return [
+    {
+      key: "siteTemperature",
+      panel: "temperature",
+      label: "场地环境温度",
+      unit: "°C",
+      className: "site-environment",
+      value: item => item.siteTemperature,
+    },
+    {
+      key: "containerTemperature",
+      panel: "temperature",
+      label: siteScope ? "矿箱环境温度均值" : "所选矿箱环境温度",
+      unit: "°C",
+      className: "container-environment",
+      value: item => item.containerTemperature,
+    },
+    {
+      key: "machineTemperature",
+      panel: "temperature",
+      label: siteScope ? "矿箱内矿机温度均值" : "所选矿箱内矿机温度",
+      unit: "°C",
+      className: "machine-temperature",
+      value: item => item.machineTemperature,
+    },
+    {
+      key: "siteHumidity",
+      panel: "humidity",
+      label: "场地环境湿度",
+      unit: "%",
+      className: "site-environment-humidity",
+      value: item => item.siteHumidity,
+    },
+    {
+      key: "containerHumidity",
+      panel: "humidity",
+      label: siteScope ? "矿箱环境湿度均值" : "所选矿箱环境湿度",
+      unit: "%",
+      className: "container-environment-humidity",
+      value: item => item.containerHumidity,
+    },
+    {
+      key: "actualPower",
+      panel: "power",
+      label: siteScope ? "矿机上报场地负荷" : "单箱矿机上报功率",
+      unit: siteScope ? "MW" : "kW",
+      className: "actual",
+      value: item => item.actualPower == null
+        ? null : Number(item.actualPower) * powerFactor,
+    },
+    {
+      key: "meterPower",
+      panel: "power",
+      label: siteScope ? "电表场地负荷" : "单箱电表实测功率",
+      unit: siteScope ? "MW" : "kW",
+      className: "meter",
+      value: item => item.meterPower == null
+        ? null : Number(item.meterPower) * powerFactor,
+    },
+    {
+      key: "ratio",
+      panel: "ratio",
+      label: siteScope ? "场地整体功耗比" : "所选矿箱功耗比",
+      unit: "W/TH",
+      className: "ratio",
+      value: item => item.ratio,
+    },
+  ];
+}
+
+function combinedTrendWarehousesForSite(site = currentSite()) {
+  return warehouses
+    .filter(warehouse =>
+      warehouse.data_center_id === site?.data_center_id
+    )
+    .sort((left, right) =>
+      String(left.warehouse_name || left.warehouse_id).localeCompare(
+        String(right.warehouse_name || right.warehouse_id),
+        undefined,
+        { numeric: true },
+      )
+    );
+}
+
+function populateCombinedTrendWarehouses(site = currentSite()) {
+  const select = $("combined-trend-warehouse");
+  const siteWarehouses = combinedTrendWarehousesForSite(site);
+  const previous = combinedTrendWarehouseId;
+  select.innerHTML = siteWarehouses.map(warehouse =>
+    `<option value="${esc(warehouse.warehouse_id)}">${esc(warehouse.warehouse_name || warehouse.warehouse_id)}</option>`
+  ).join("");
+  const preferred = siteWarehouses.find(warehouse =>
+    String(warehouse.warehouse_id) === String(previous)
+  ) || siteWarehouses[0];
+  combinedTrendWarehouseId = preferred
+    ? String(preferred.warehouse_id)
+    : "";
+  select.value = combinedTrendWarehouseId;
+  select.disabled = !siteWarehouses.length;
+  return siteWarehouses;
+}
+
+function combinedTrendWarehouseName(warehouseId = combinedTrendWarehouseId) {
+  return combinedTrendWarehousesForSite().find(warehouse =>
+    String(warehouse.warehouse_id) === String(warehouseId)
+  )?.warehouse_name || "未选择矿箱";
+}
+
+function syncCombinedTrendScopeControls() {
+  document.querySelectorAll("[data-combined-scope]").forEach(button => {
+    button.setAttribute(
+      "aria-pressed",
+      button.dataset.combinedScope === combinedTrendScope ? "true" : "false",
+    );
+  });
+  const warehouseMode = combinedTrendScope === "warehouse";
+  $("combined-trend-warehouse-wrap").hidden = !warehouseMode;
+  $("combined-trend-warehouse").setAttribute(
+    "aria-label",
+    warehouseMode ? "组合趋势矿箱" : "组合趋势矿箱（仅单箱视角使用）",
+  );
+}
+
+function finiteAverage(values) {
+  const valid = values
+    .map(Number)
+    .filter(Number.isFinite);
+  return valid.length
+    ? valid.reduce((total, value) => total + value, 0) / valid.length
+    : null;
+}
+
+function uniqueFiniteAverage(values) {
+  return finiteAverage([...new Set(
+    values
+      .map(Number)
+      .filter(Number.isFinite),
+  )]);
+}
+
+function combinedUtcDates(startDate, endDate) {
+  const [startYear, startMonth, startDay] = String(startDate).split("-").map(Number);
+  const [endYear, endMonth, endDay] = String(endDate).split("-").map(Number);
+  if (!startYear || !startMonth || !startDay || !endYear || !endMonth || !endDay) {
+    return [];
+  }
+  const cursor = new Date(Date.UTC(startYear, startMonth - 1, startDay));
+  const end = new Date(Date.UTC(endYear, endMonth - 1, endDay));
+  const result = [];
+  while (cursor <= end && result.length < 370) {
+    result.push([
+      cursor.getUTCFullYear(),
+      String(cursor.getUTCMonth() + 1).padStart(2, "0"),
+      String(cursor.getUTCDate()).padStart(2, "0"),
+    ].join("-"));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return result;
+}
+
+function combinedHourSnapshot(hour, rows) {
+  const validRows = rows.filter(row => Number(row.hour) === Number(hour));
+  const actualPowerRows = validRows.filter(row => finite(row.actual_power_kw));
+  const meterPowerRows = validRows.filter(row => finite(row.meter_power_kw));
+  const ratioRows = validRows.filter(row =>
+    finite(row.power_ratio_valid_power_sum_w)
+    && finite(row.power_ratio_valid_hashrate_sum_ths)
+  );
+  const ratioPowerW = ratioRows.reduce(
+    (total, row) => total + Number(row.power_ratio_valid_power_sum_w),
+    0,
+  );
+  const ratioHashrateThs = ratioRows.reduce(
+    (total, row) => total + Number(row.power_ratio_valid_hashrate_sum_ths),
+    0,
+  );
+  return {
+    key: String(hour),
+    hour: Number(hour),
+    timestamp: utcHourDate(hour),
+    siteTemperature: uniqueFiniteAverage(
+      validRows.map(row => row.site_environment_temperature_c),
+    ),
+    siteHumidity: uniqueFiniteAverage(
+      validRows.map(row => row.site_environment_humidity_percent),
+    ),
+    containerTemperature: finiteAverage(
+      validRows.map(row => row.container_environment_temperature_c),
+    ),
+    containerHumidity: finiteAverage(
+      validRows.map(row => row.container_environment_humidity_percent),
+    ),
+    machineTemperature: finiteAverage(
+      validRows.map(row => machineTemperature(row.temperature_avg_c)),
+    ),
+    actualPower: actualPowerRows.length
+      ? actualPowerRows.reduce(
+        (total, row) => total + Number(row.actual_power_kw),
+        0,
+      )
+      : null,
+    meterPower: meterPowerRows.length
+      ? meterPowerRows.reduce(
+        (total, row) => total + Number(row.meter_power_kw),
+        0,
+      )
+      : null,
+    ratio: ratioRows.length && ratioHashrateThs > 0
+      ? ratioPowerW / ratioHashrateThs
+      : null,
+    ratioPowerW: ratioRows.length ? ratioPowerW : null,
+    ratioHashrateThs: ratioRows.length ? ratioHashrateThs : null,
+    warehouseCount: new Set(
+      validRows.map(row => row.warehouse_id).filter(Boolean),
+    ).size,
+  };
+}
+
+function combinedDailySnapshot(date, hourlySnapshots) {
+  const valid = hourlySnapshots.filter(item => item.warehouseCount > 0);
+  const [year, month, day] = String(date).split("-").map(Number);
+  const ratioSamples = valid.filter(item =>
+    finite(item.ratioPowerW) && finite(item.ratioHashrateThs)
+  );
+  const ratioPowerW = ratioSamples.reduce(
+    (total, item) => total + Number(item.ratioPowerW),
+    0,
+  );
+  const ratioHashrateThs = ratioSamples.reduce(
+    (total, item) => total + Number(item.ratioHashrateThs),
+    0,
+  );
+  return {
+    key: date,
+    timestamp: new Date(year, month - 1, day, 12),
+    siteTemperature: finiteAverage(
+      valid.map(item => item.siteTemperature),
+    ),
+    siteHumidity: finiteAverage(
+      valid.map(item => item.siteHumidity),
+    ),
+    containerTemperature: finiteAverage(
+      valid.map(item => item.containerTemperature),
+    ),
+    containerHumidity: finiteAverage(
+      valid.map(item => item.containerHumidity),
+    ),
+    machineTemperature: finiteAverage(
+      valid.map(item => item.machineTemperature),
+    ),
+    actualPower: finiteAverage(valid.map(item => item.actualPower)),
+    meterPower: finiteAverage(valid.map(item => item.meterPower)),
+    ratio: ratioSamples.length && ratioHashrateThs > 0
+      ? ratioPowerW / ratioHashrateThs
+      : null,
+    ratioPowerW: ratioSamples.length ? ratioPowerW : null,
+    ratioHashrateThs: ratioSamples.length ? ratioHashrateThs : null,
+    warehouseCount: valid.reduce(
+      (maximum, item) => Math.max(maximum, item.warehouseCount),
+      0,
+    ),
+    validHours: valid.length,
+  };
+}
+
+function combinedTrendSeries(
+  payloads,
+  dates,
+  scope = combinedTrendScope,
+  warehouseId = combinedTrendWarehouseId,
+) {
+  const payloadByDate = new Map(payloads.map(item => [item.date, item.payload]));
+  const hourlyByDate = new Map();
+  for (const date of dates) {
+    const rows = payloadByDate.get(date)?.warehouse_rows || [];
+    const scopedRows = scope === "warehouse"
+      ? rows.filter(row =>
+        warehouseId != null
+        && String(row.warehouse_id) === String(warehouseId)
+      )
+      : rows;
+    hourlyByDate.set(
+      date,
+      Array.from({ length: expectedHoursPerDay }, (_, index) =>
+        combinedHourSnapshot(utcHourIndex(date, index), scopedRows)
+      ),
+    );
+  }
+  const hourly = dates.flatMap(date => hourlyByDate.get(date) || []);
+  const hourlyByLocalDate = new Map();
+  for (const item of hourly) {
+    const localDate = localDateLabel(item.timestamp);
+    if (!hourlyByLocalDate.has(localDate)) {
+      hourlyByLocalDate.set(localDate, []);
+    }
+    hourlyByLocalDate.get(localDate).push(item);
+  }
+  const daily = [...hourlyByLocalDate.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([localDate, snapshots]) =>
+      combinedDailySnapshot(localDate, snapshots)
+    );
+  return { daily, hourly };
+}
+
+function combinedAvailableLocalDates() {
+  const available = [
+    ...(currentSite()?.available_dates || dates || []),
+  ].sort();
+  const localDates = new Set();
+  for (const date of available) {
+    for (let hour = 0; hour < expectedHoursPerDay; hour += 1) {
+      const localDate = localDateLabel(utcHourDate(utcHourIndex(date, hour)));
+      if (localDate !== "—") localDates.add(localDate);
+    }
+  }
+  return [...localDates].sort();
+}
+
+function combinedLocalHourOptions(localDate) {
+  const availableUtcDates = new Set(
+    currentSite()?.available_dates || dates || [],
+  );
+  const options = [];
+  const seen = new Set();
+  for (let localHour = 0; localHour < expectedHoursPerDay; localHour += 1) {
+    const hour = localWallClockHourKey(localDate, localHour);
+    if (hour == null || seen.has(hour)
+      || !availableUtcDates.has(utcDateStringFromHour(hour))) {
+      continue;
+    }
+    seen.add(hour);
+    options.push({ hour, localHour });
+  }
+  return options;
+}
+
+function populateCombinedTrendHourSelect(selectId, localDate, edge) {
+  const select = $(selectId);
+  const previousLocalHour =
+    select.selectedOptions[0]?.dataset.localHour || select.dataset.localHour;
+  const options = combinedLocalHourOptions(localDate);
+  select.innerHTML = options.map(option =>
+    `<option value="${option.hour}" data-local-hour="${option.localHour}">${String(option.localHour).padStart(2, "0")}:00</option>`
+  ).join("");
+  const preferred = options.find(option =>
+    String(option.localHour) === String(previousLocalHour)
+  );
+  const fallback = edge === "end" ? options.at(-1) : options[0];
+  const selected = preferred || fallback;
+  if (selected) {
+    select.value = String(selected.hour);
+    select.dataset.localHour = String(selected.localHour);
+  } else {
+    delete select.dataset.localHour;
+  }
+  select.disabled = !options.length;
+}
+
+function populateCombinedTrendHours() {
+  populateCombinedTrendHourSelect(
+    "combined-trend-start-hour",
+    $("combined-trend-start").value,
+    "start",
+  );
+  populateCombinedTrendHourSelect(
+    "combined-trend-end-hour",
+    $("combined-trend-end").value,
+    "end",
+  );
+}
+
+function syncCombinedTrendModeControls() {
+  const hourly = combinedTrendMode === "hourly";
+  $("combined-trend-start-hour-wrap").hidden = !hourly;
+  $("combined-trend-end-hour-wrap").hidden = !hourly;
+}
+
+function combinedSelectedTimeRange() {
+  const startDate = $("combined-trend-start").value;
+  const endDate = $("combined-trend-end").value;
+  if (!startDate || !endDate) return null;
+  if (combinedTrendMode === "hourly") {
+    const startHour = Number($("combined-trend-start-hour").value);
+    const endHour = Number($("combined-trend-end-hour").value);
+    if (!Number.isFinite(startHour) || !Number.isFinite(endHour)) return null;
+    return { startDate, endDate, startHour, endHour };
+  }
+  const startOptions = combinedLocalHourOptions(startDate);
+  const endOptions = combinedLocalHourOptions(endDate);
+  if (!startOptions.length || !endOptions.length) return null;
+  return {
+    startDate,
+    endDate,
+    startHour: startOptions[0].hour,
+    endHour: endOptions.at(-1).hour,
+  };
+}
+
+function normalizeCombinedTrendSelection(changedEdge) {
+  if (combinedTrendMode !== "hourly") return;
+  const startDate = $("combined-trend-start").value;
+  const endDate = $("combined-trend-end").value;
+  const startHour = Number($("combined-trend-start-hour").value);
+  const endHour = Number($("combined-trend-end-hour").value);
+  if (!startDate || !endDate || !Number.isFinite(startHour)
+    || !Number.isFinite(endHour)) {
+    return;
+  }
+  if (startDate < endDate
+    || (startDate === endDate && startHour <= endHour)) {
+    return;
+  }
+  if (changedEdge === "end") {
+    const options = combinedLocalHourOptions(startDate);
+    if (options.length) {
+      $("combined-trend-start-hour").value = String(options[0].hour);
+    }
+    return;
+  }
+  const options = combinedLocalHourOptions(endDate);
+  if (options.length) {
+    $("combined-trend-end-hour").value = String(options.at(-1).hour);
+  }
+}
+
+function populateCombinedTrendDates() {
+  const available = combinedAvailableLocalDates();
+  const startSelect = $("combined-trend-start");
+  const endSelect = $("combined-trend-end");
+  if (!available.length) {
+    startSelect.innerHTML = "";
+    endSelect.innerHTML = "";
+    $("combined-trend-start-hour").innerHTML = "";
+    $("combined-trend-end-hour").innerHTML = "";
+    return;
+  }
+  const previousStart = startSelect.value;
+  const previousEnd = endSelect.value;
+  const options = available.map(date =>
+    `<option value="${esc(date)}">${esc(date)}</option>`
+  ).join("");
+  startSelect.innerHTML = options;
+  endSelect.innerHTML = options;
+  const defaultEnd = available.includes(previousEnd)
+    ? previousEnd : available[available.length - 1];
+  const defaultStart = available.includes(previousStart)
+    ? previousStart : available[Math.max(0, available.length - 7)];
+  startSelect.value = defaultStart <= defaultEnd ? defaultStart : defaultEnd;
+  endSelect.value = defaultEnd;
+  populateCombinedTrendHours();
+}
+
+function combinedSelectedDates() {
+  const range = combinedSelectedTimeRange();
+  if (!range) return [];
+  return combinedUtcDates(
+    utcDateStringFromHour(range.startHour),
+    utcDateStringFromHour(range.endHour),
+  );
+}
+
+function setCombinedTrendLoading(message) {
+  $("combined-trend-meta").textContent = message;
+  $("combined-trend-note").textContent = "";
+  $("combined-trend-tooltip").hidden = true;
+  const svg = $("combined-trend-chart");
+  const width = Math.max(320, svg.parentElement.clientWidth);
+  svg.setAttribute("viewBox", `0 0 ${width} 220`);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", 220);
+  svg.innerHTML = `<text class="combined-trend-state" x="${width / 2}" y="110" text-anchor="middle">${esc(message)}</text>`;
+  combinedTrendState = null;
+}
+
+async function loadCombinedTrend() {
+  const site = currentSite();
+  const siteId = site?.data_center_id;
+  const startDate = $("combined-trend-start").value;
+  const endDate = $("combined-trend-end").value;
+  const selectedDates = combinedSelectedDates();
+  if (!siteId || !startDate || !endDate || !selectedDates.length) {
+    setCombinedTrendLoading("当前场地没有可用的组合趋势数据");
+    return;
+  }
+  const requestKey = `${siteId}/${selectedDates.join(",")}`;
+  if (combinedTrendState?.requestKey === requestKey
+    && combinedTrendState?.payloads
+    && combinedTrendState.payloads.every(item => item.payload)) {
+    renderCombinedTrend();
+    return;
+  }
+  const token = ++combinedTrendRequestVersion;
+  combinedTrendHoverIndex = null;
+  setCombinedTrendLoading(
+    `正在读取 ${site.data_center_name} 的 ${selectedDates.length} 个底层数据日…`,
+  );
+  const payloads = await Promise.all(selectedDates.map(async date => {
+    try {
+      return {
+        date,
+        payload: await loadDayTrend(siteId, date),
+        error: null,
+      };
+    } catch (error) {
+      console.error(error);
+      return { date, payload: null, error };
+    }
+  }));
+  if (token !== combinedTrendRequestVersion) return;
+  combinedTrendState = {
+    requestKey,
+    siteId,
+    siteName: site.data_center_name,
+    startDate,
+    endDate,
+    dates: selectedDates,
+    payloads,
+  };
+  renderCombinedTrend();
+}
+
 function trendNumber(definition, item) {
   const value = definition.value(item);
   return value == null || !Number.isFinite(Number(value)) ? null : Number(value);
@@ -2234,6 +2842,426 @@ function chartLegendHTML(definitions) {
   return definitions.map(definition =>
     `<span><i class="${definition.className}"></i>${esc(definition.label)}</span>`
   ).join("");
+}
+
+function combinedNiceStep(value) {
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  const exponent = Math.floor(Math.log10(value));
+  const magnitude = 10 ** exponent;
+  const fraction = value / magnitude;
+  const niceFraction = fraction <= 1
+    ? 1
+    : fraction <= 2
+      ? 2
+      : fraction <= 2.5
+        ? 2.5
+        : fraction <= 5
+          ? 5 : 10;
+  return niceFraction * magnitude;
+}
+
+function combinedTrendScale(panel, values) {
+  const valid = values.filter(value => Number.isFinite(value));
+  if (!valid.length) return null;
+  const low = Math.min(...valid);
+  const high = Math.max(...valid);
+  const baseSpan = Math.max(
+    high - low,
+    panel.minSpan,
+    Math.max(Math.abs(high) * 0.01, 0.01),
+  );
+  let paddedLow = low - baseSpan * panel.paddingRatio;
+  let paddedHigh = high + baseSpan * panel.paddingRatio;
+  if (panel.min != null) paddedLow = Math.max(panel.min, paddedLow);
+  if (panel.max != null) paddedHigh = Math.min(panel.max, paddedHigh);
+  const step = combinedNiceStep(Math.max(
+    (paddedHigh - paddedLow) / 3,
+    10 ** -panel.digits,
+  ));
+  let min = Math.floor(paddedLow / step) * step;
+  let max = Math.ceil(paddedHigh / step) * step;
+  if (panel.min != null) min = Math.max(panel.min, min);
+  if (panel.max != null) max = Math.min(panel.max, max);
+  if (max <= min) max = min + step;
+  const ticks = [];
+  for (let value = min; value <= max + step * 0.001; value += step) {
+    ticks.push(Number(value.toFixed(6)));
+    if (ticks.length > 12) break;
+  }
+  return { min, max, step, ticks };
+}
+
+function combinedTrendItemDate(item, mode) {
+  return mode === "daily" ? item.timestamp : utcHourDate(item.hour);
+}
+
+function combinedTrendFullLabel(item, mode) {
+  const date = combinedTrendItemDate(item, mode);
+  if (mode === "daily") return `${localDateLabel(date)}（浏览器本地日期）`;
+  return hourLabel(Number(item.hour));
+}
+
+function combinedTrendLabelIndexes(series, mode, plotW) {
+  if (!series.length) return [];
+  const maxLabels = Math.max(2, Math.floor(plotW / (mode === "daily" ? 76 : 92)));
+  if (series.length <= maxLabels) {
+    return series.map((_, index) => index);
+  }
+  return [...new Set(Array.from({ length: maxLabels }, (_, index) =>
+    Math.round(index * (series.length - 1) / (maxLabels - 1))
+  ))];
+}
+
+function combinedTrendLegendHTML() {
+  const panels = combinedTrendState?.panels || combinedTrendPanelDefinitions();
+  const definitions = combinedTrendState?.definitions
+    || combinedTrendDefinitionsForScope();
+  return panels.map(panel => {
+    const panelDefinitions = definitions.filter(item =>
+      item.panel === panel.key
+    );
+    return `<span class="combined-trend-legend-group">
+      <b>${esc(panel.label)}</b>
+      ${panelDefinitions.map(definition =>
+        `<span class="combined-trend-legend-item"><i class="${definition.className}"></i>${esc(definition.label)}</span>`
+      ).join("")}
+    </span>`;
+  }).join("");
+}
+
+function combinedTrendTooltipHTML(item, mode) {
+  const definitions = combinedTrendState?.definitions
+    || combinedTrendDefinitionsForScope();
+  const reading = (definition, digits = 1) => {
+    const value = trendNumber(definition, item);
+    const number = value == null
+      ? "—"
+      : Number(value).toLocaleString("zh-CN", {
+        maximumFractionDigits: digits,
+      });
+    return `<span>${esc(definition.label)}</span><b>${number} ${esc(definition.unit)}</b>`;
+  };
+  return `<div class="combined-trend-tooltip-head">
+      <strong>${esc(combinedTrendFullLabel(item, mode))}</strong>
+      <span>${mode === "daily" ? "有效小时等权平均 · 功耗比按样本加权" : "该 UTC 小时汇总"}</span>
+    </div>
+    <div class="combined-trend-tooltip-section">
+      <em>温度</em>
+      ${definitions.filter(definition => definition.panel === "temperature")
+        .map(definition => reading(definition, 1)).join("")}
+    </div>
+    <div class="combined-trend-tooltip-section">
+      <em>湿度</em>
+      ${definitions.filter(definition => definition.panel === "humidity")
+        .map(definition => reading(definition, 1)).join("")}
+    </div>
+    <div class="combined-trend-tooltip-section">
+      <em>${combinedTrendState?.scope === "warehouse" ? "单箱功率" : "场地负荷"}</em>
+      ${definitions.filter(definition => definition.panel === "power")
+        .map(definition => reading(definition, 1)).join("")}
+    </div>
+    <div class="combined-trend-tooltip-section">
+      <em>整体功耗比</em>
+      ${definitions.filter(definition => definition.panel === "ratio")
+        .map(definition => reading(definition, 2)).join("")}
+    </div>`;
+}
+
+function clearCombinedTrendHover() {
+  combinedTrendHoverIndex = null;
+  $("combined-trend-tooltip").hidden = true;
+  const layer = document.querySelector("#combined-trend-hover-layer");
+  if (layer) layer.innerHTML = "";
+}
+
+function showCombinedTrendHover(index) {
+  const state = combinedTrendState;
+  if (!state?.series?.length || !Number.isInteger(index)
+    || index < 0 || index >= state.series.length) {
+    clearCombinedTrendHover();
+    return;
+  }
+  combinedTrendHoverIndex = index;
+  const item = state.series[index];
+  const x = state.x(index);
+  const hoverLines = state.panelLayouts.map(panelLayout =>
+    `<line class="combined-trend-hover-line" x1="${x}" x2="${x}" y1="${panelLayout.plotTop}" y2="${panelLayout.plotBottom}"/>`
+  ).join("");
+  const definitions = state.definitions
+    || combinedTrendDefinitionsForScope(state.scope || combinedTrendScope);
+  const hoverPoints = definitions.map(definition => {
+    const value = trendNumber(definition, item);
+    const panelLayout = state.panelLayouts.find(panel =>
+      panel.key === definition.panel
+    );
+    const scale = state.scales.get(definition.panel);
+    if (value == null || !panelLayout || !scale) return "";
+    const y = state.y(panelLayout, scale, value);
+    return `<circle class="combined-trend-hover-point ${definition.className}" cx="${x}" cy="${y}" r="3.8"/>`;
+  }).join("");
+  const layer = document.querySelector("#combined-trend-hover-layer");
+  if (layer) layer.innerHTML = `${hoverLines}${hoverPoints}`;
+  const tooltip = $("combined-trend-tooltip");
+  tooltip.innerHTML = combinedTrendTooltipHTML(item, state.mode);
+  const chartRect = $("combined-trend-chart").getBoundingClientRect();
+  const tooltipWidth = Math.min(285, chartRect.width - 16);
+  const left = Math.max(
+    tooltipWidth / 2 + 8,
+    Math.min(chartRect.width - tooltipWidth / 2 - 8, x / state.width * chartRect.width),
+  );
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = "10px";
+  tooltip.hidden = false;
+}
+
+function combinedTrendIndexFromEvent(event) {
+  if (!combinedTrendState?.series?.length) return null;
+  const rect = $("combined-trend-chart").getBoundingClientRect();
+  const x = (event.clientX - rect.left)
+    * combinedTrendState.width / Math.max(1, rect.width);
+  const index = Math.round(
+    (x - combinedTrendState.pad.left)
+      / Math.max(1, combinedTrendState.plotW)
+      * (combinedTrendState.series.length - 1),
+  );
+  return Math.max(0, Math.min(combinedTrendState.series.length - 1, index));
+}
+
+function renderCombinedTrend() {
+  const svg = $("combined-trend-chart");
+  const tooltip = $("combined-trend-tooltip");
+  if (!combinedTrendState?.payloads) {
+    setCombinedTrendLoading("当前场地没有可用的组合趋势数据");
+    return;
+  }
+  clearCombinedTrendHover();
+  const mode = combinedTrendMode;
+  const scope = combinedTrendScope;
+  const selectedRange = combinedSelectedTimeRange();
+  if (!selectedRange) {
+    setCombinedTrendLoading("当前时间范围没有可用的小时选项");
+    return;
+  }
+  const grouped = combinedTrendSeries(
+    combinedTrendState.payloads,
+    combinedTrendState.dates,
+    scope,
+    combinedTrendWarehouseId,
+  );
+  const series = mode === "daily"
+    ? grouped.daily.filter(item =>
+      item.key >= selectedRange.startDate && item.key <= selectedRange.endDate
+    )
+    : grouped.hourly.filter(item =>
+      item.hour >= selectedRange.startHour && item.hour <= selectedRange.endHour
+    );
+  const successfulPayloads = combinedTrendState.payloads.filter(item =>
+    item.payload
+  ).length;
+  const scenario = combinedTrendState;
+  const panels = combinedTrendPanelDefinitions(scope);
+  const definitions = combinedTrendDefinitionsForScope(scope);
+  const warehouseName = combinedTrendWarehouseName();
+  $("combined-trend-title").textContent =
+    scope === "warehouse"
+      ? `${scenario.siteName} · ${warehouseName} · 单箱功率与温湿度联动`
+      : `${scenario.siteName} · 场地负荷与温湿度联动`;
+  const rangeLabel = mode === "daily"
+    ? `${selectedRange.startDate} 至 ${selectedRange.endDate} · ${DISPLAY_TIMEZONE_LABEL}`
+    : `${hourLabel(selectedRange.startHour)} 至 ${hourLabel(selectedRange.endHour)}`;
+  const scopeLabel = scope === "warehouse"
+    ? `单箱 ${warehouseName}`
+    : "全场";
+  $("combined-trend-meta").textContent =
+    `${scopeLabel} · ${mode === "daily" ? "按天" : "按小时"} · ${rangeLabel} · 底层数据 ${successfulPayloads}/${scenario.dates.length} 天已载入`;
+  combinedTrendState = {
+    ...scenario,
+    scope,
+    warehouseId: scope === "warehouse" ? combinedTrendWarehouseId : "",
+    warehouseName: scope === "warehouse" ? warehouseName : "",
+    panels,
+    definitions,
+  };
+  $("combined-trend-legend").innerHTML = combinedTrendLegendHTML();
+  const width = Math.max(320, svg.parentElement.clientWidth);
+  const pad = { left: 58, right: 18 };
+  const plotW = Math.max(120, width - pad.left - pad.right);
+  const panelLayouts = [];
+  let cursor = 18;
+  for (const panel of panels) {
+    const plotTop = cursor + 16;
+    const plotBottom = plotTop + panel.height;
+    panelLayouts.push({
+      ...panel,
+      plotTop,
+      plotBottom,
+      headerY: cursor + 7,
+    });
+    cursor = plotBottom + 18;
+  }
+  const height = cursor + 28;
+  const x = index => pad.left + (series.length === 1
+    ? plotW / 2
+    : plotW * index / Math.max(1, series.length - 1));
+  const valuesByPanel = new Map(panels.map(panel => [
+    panel.key,
+    definitions
+      .filter(definition => definition.panel === panel.key)
+      .flatMap(definition =>
+        series.map(item => trendNumber(definition, item))
+          .filter(value => value != null)
+      ),
+  ]));
+  const scales = new Map(panels.map(panel => [
+    panel.key,
+    combinedTrendScale(panel, valuesByPanel.get(panel.key) || []),
+  ]));
+  const y = (panelLayout, scale, value) =>
+    panelLayout.plotBottom - (
+      (value - scale.min) / Math.max(scale.step * 0.001, scale.max - scale.min)
+    ) * (panelLayout.plotBottom - panelLayout.plotTop);
+  const anyValue = scales.size
+    && [...scales.values()].some(Boolean);
+  if (!anyValue) {
+    svg.setAttribute("viewBox", `0 0 ${width} 220`);
+    svg.setAttribute("width", width);
+    svg.setAttribute("height", 220);
+    svg.innerHTML = `<text class="combined-trend-state" x="${width / 2}" y="110" text-anchor="middle">当前范围没有可绘制的组合趋势数据</text>`;
+    $("combined-trend-note").textContent =
+      `已载入 ${successfulPayloads}/${scenario.dates.length} 天，但没有可用的温湿度或功率字段。`;
+    combinedTrendState = {
+      ...scenario,
+      scope,
+      warehouseId: scope === "warehouse" ? combinedTrendWarehouseId : "",
+      warehouseName: scope === "warehouse" ? warehouseName : "",
+      panels,
+      definitions,
+      series: [],
+    };
+    return;
+  }
+  const panelMarkup = panelLayouts.map((panelLayout, panelIndex) => {
+    const scale = scales.get(panelLayout.key);
+    const separator = panelIndex
+      ? `<line class="combined-trend-panel-separator" x1="8" x2="${width - 8}" y1="${panelLayout.headerY - 10}" y2="${panelLayout.headerY - 10}"/>`
+      : "";
+    if (!scale) {
+      return `${separator}
+        <text class="combined-trend-panel-title" x="8" y="${panelLayout.headerY}">${esc(panelLayout.label)}<tspan class="combined-trend-panel-unit" dx="4">${esc(panelLayout.unit)}</tspan></text>
+        <text class="combined-trend-state-inline" x="${pad.left + plotW / 2}" y="${(panelLayout.plotTop + panelLayout.plotBottom) / 2}" text-anchor="middle">暂无数据</text>`;
+    }
+    const grid = scale.ticks.map(value => {
+      const yPos = y(panelLayout, scale, value);
+      return `<line class="combined-trend-grid" x1="${pad.left}" x2="${width - pad.right}" y1="${yPos}" y2="${yPos}"/>
+        <text class="combined-trend-axis" x="${pad.left - 8}" y="${yPos + 3}" text-anchor="end">${fmt(value, panelLayout.digits)}</text>`;
+    }).join("");
+    return `${separator}
+      <text class="combined-trend-panel-title" x="8" y="${panelLayout.headerY}">${esc(panelLayout.label)}<tspan class="combined-trend-panel-unit" dx="4">${esc(panelLayout.unit)}</tspan></text>
+      ${grid}`;
+  }).join("");
+  const pointsByDefinition = new Map(definitions.map(definition => {
+    const panelLayout = panelLayouts.find(panel =>
+      panel.key === definition.panel
+    );
+    const scale = scales.get(definition.panel);
+    return [definition.key, series.map((item, index) => {
+      const value = trendNumber(definition, item);
+      return value == null || !panelLayout || !scale
+        ? null : [x(index), y(panelLayout, scale, value)];
+    })];
+  }));
+  const showMarkers = series.length <= 32;
+  const seriesMarkup = definitions.map(definition => {
+    const segments = chartSegments(pointsByDefinition.get(definition.key));
+    const paths = segments.map(segment => segment.length > 1
+      ? `<path class="combined-trend-line ${definition.className}" d="${chartPath(segment)}"/>`
+      : "").join("");
+    const points = segments.flatMap(segment =>
+      (showMarkers || segment.length === 1 ? segment : [])
+        .map(([pointX, pointY]) =>
+          `<circle class="combined-trend-point ${definition.className}" cx="${pointX}" cy="${pointY}" r="${showMarkers ? 2.5 : 2.2}"/>`
+        )
+    ).join("");
+    return `${paths}${points}`;
+  }).join("");
+  const labelIndexes = combinedTrendLabelIndexes(series, mode, plotW);
+  const xLabels = labelIndexes.map((index, labelIndex) => {
+    const item = series[index];
+    const date = combinedTrendItemDate(item, mode);
+    const parts = localDateParts(date);
+    if (!parts) return "";
+    const textAnchor = labelIndex === 0
+      ? "start"
+      : labelIndex === labelIndexes.length - 1
+        ? "end" : "middle";
+    return mode === "daily"
+      ? `<text class="combined-trend-x-label" x="${x(index)}" y="${height - 9}" text-anchor="${textAnchor}">${esc(parts.month)}-${esc(parts.day)}</text>`
+      : `<text class="combined-trend-x-label" x="${x(index)}" y="${height - 22}" text-anchor="${textAnchor}"><tspan x="${x(index)}">${esc(parts.month)}-${esc(parts.day)}</tspan><tspan x="${x(index)}" dy="11">${esc(parts.hour)}:00</tspan></text>`;
+  }).join("");
+  const panelBottom = panelLayouts.at(-1)?.plotBottom || height - 32;
+  const hitSurface = `<rect class="combined-trend-hit-surface" x="${pad.left}" y="${panelLayouts[0]?.plotTop || 0}" width="${plotW}" height="${Math.max(1, panelBottom - (panelLayouts[0]?.plotTop || 0))}" tabindex="0" role="application" aria-label="温湿度与功率组合趋势。使用左右方向键逐点查看，按 Escape 清除选中。"/>`;
+  combinedTrendState = {
+    ...scenario,
+    scope,
+    warehouseId: scope === "warehouse" ? combinedTrendWarehouseId : "",
+    warehouseName: scope === "warehouse" ? warehouseName : "",
+    panels,
+    definitions,
+    series,
+    mode,
+    width,
+    height,
+    pad,
+    plotW,
+    panelLayouts,
+    scales,
+    pointsByDefinition,
+    x,
+    y,
+  };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  const chartScopeTitle = scope === "warehouse"
+    ? `${scenario.siteName} ${warehouseName} 单箱功率与温湿度`
+    : `${scenario.siteName} 场地负荷与温湿度`;
+  svg.innerHTML = `<title>${esc(chartScopeTitle)}组合趋势</title>
+    <desc>${mode === "daily" ? "每个点代表一个浏览器本地日期。" : "每个点代表一个浏览器本地小时。"}横轴按浏览器本地时区显示；缺失数据断线。</desc>
+    ${panelMarkup}
+    ${seriesMarkup}
+    <g id="combined-trend-hover-layer" aria-hidden="true"></g>
+    ${xLabels}
+    ${hitSurface}`;
+  const temperatureDefinitions = definitions.filter(definition =>
+    definition.panel === "temperature"
+  );
+  const humidityDefinitions = definitions.filter(definition =>
+    definition.panel === "humidity"
+  );
+  const powerDefinitions = definitions.filter(definition =>
+    definition.panel === "power"
+  );
+  const ratioDefinitions = definitions.filter(definition =>
+    definition.panel === "ratio"
+  );
+  const seriesHasAny = panelDefinitions => series.filter(item =>
+    panelDefinitions.some(definition =>
+      trendNumber(definition, item) != null
+    )
+  ).length;
+  const temperatureCoverage = seriesHasAny(temperatureDefinitions);
+  const humidityCoverage = seriesHasAny(humidityDefinitions);
+  const powerCoverage = seriesHasAny(powerDefinitions);
+  const ratioCoverage = seriesHasAny(ratioDefinitions);
+  const powerCoverageLabel = scope === "warehouse" ? "单箱功率" : "场地负荷";
+  const coverageText = `温度 ${temperatureCoverage}/${series.length} · 湿度 ${humidityCoverage}/${series.length} · ${powerCoverageLabel} ${powerCoverage}/${series.length} · 功耗比 ${ratioCoverage}/${series.length}`;
+  const unitNote = scope === "warehouse"
+    ? "单箱功率单位为 kW"
+    : "场地负荷单位为 MW";
+  $("combined-trend-note").textContent = mode === "daily"
+    ? `每个点代表一个浏览器本地日期。温度、湿度和${scope === "warehouse" ? "单箱功率" : "场地负荷"}为有效小时等权平均；整体功耗比按当日全部有效小时功耗汇总 ÷ 有效算力汇总。${unitNote}。缺失值断线，不补 0。有效点：${coverageText}。展示时区 ${TIMEZONE_SCOPE}。`
+    : `每个点代表一个浏览器本地小时。${scope === "warehouse" ? "单箱功率取所选矿箱的小时值" : "场地负荷为该小时矿箱字段汇总"}，整体功耗比 = 该小时有效功耗汇总 ÷ 有效算力汇总。${unitNote}。缺失小时断线，不补 0。有效点：${coverageText}。展示时区 ${TIMEZONE_SCOPE}。`;
+  tooltip.hidden = true;
 }
 
 function humidityDefinitions() {
@@ -5717,9 +6745,13 @@ $("site").onchange = async () => {
     $("detail").close();
     requestVersion++;
   }
+  populateCombinedTrendWarehouses();
+  syncCombinedTrendScopeControls();
   populateDates();
   $("search").value = "";
   await selectDate(selectedDate);
+  populateCombinedTrendDates();
+  await loadCombinedTrend();
 };
 $("sort").onchange = render;
 document.querySelectorAll('input[name="sort-order"]').forEach(input => {
@@ -5984,6 +7016,99 @@ document.querySelectorAll("[data-environment-measure]").forEach(button => {
     renderTrend();
   };
 });
+document.querySelectorAll("[data-combined-mode]").forEach(button => {
+  button.onclick = () => {
+    combinedTrendMode = button.dataset.combinedMode;
+    syncCombinedTrendModeControls();
+    document.querySelectorAll("[data-combined-mode]").forEach(item =>
+      item.setAttribute(
+        "aria-pressed",
+        item === button ? "true" : "false",
+      ));
+    renderCombinedTrend();
+  };
+});
+document.querySelectorAll("[data-combined-scope]").forEach(button => {
+  button.onclick = () => {
+    combinedTrendScope = button.dataset.combinedScope;
+    if (combinedTrendScope === "warehouse" && !combinedTrendWarehouseId) {
+      populateCombinedTrendWarehouses();
+    }
+    syncCombinedTrendScopeControls();
+    renderCombinedTrend();
+  };
+});
+$("combined-trend-warehouse").onchange = () => {
+  combinedTrendWarehouseId = $("combined-trend-warehouse").value;
+  renderCombinedTrend();
+};
+$("combined-trend-start").onchange = async () => {
+  if ($("combined-trend-end").value
+    && $("combined-trend-start").value > $("combined-trend-end").value) {
+    $("combined-trend-end").value = $("combined-trend-start").value;
+  }
+  populateCombinedTrendHours();
+  normalizeCombinedTrendSelection("start");
+  await loadCombinedTrend();
+};
+$("combined-trend-end").onchange = async () => {
+  if ($("combined-trend-start").value
+    && $("combined-trend-end").value < $("combined-trend-start").value) {
+    $("combined-trend-start").value = $("combined-trend-end").value;
+  }
+  populateCombinedTrendHours();
+  normalizeCombinedTrendSelection("end");
+  await loadCombinedTrend();
+};
+$("combined-trend-start-hour").onchange = async () => {
+  normalizeCombinedTrendSelection("start");
+  await loadCombinedTrend();
+};
+$("combined-trend-end-hour").onchange = async () => {
+  normalizeCombinedTrendSelection("end");
+  await loadCombinedTrend();
+};
+$("combined-trend-chart").addEventListener("pointermove", event => {
+  showCombinedTrendHover(combinedTrendIndexFromEvent(event));
+});
+$("combined-trend-chart").addEventListener("pointerleave", clearCombinedTrendHover);
+$("combined-trend-chart").addEventListener("click", event => {
+  showCombinedTrendHover(combinedTrendIndexFromEvent(event));
+});
+$("combined-trend-chart").addEventListener("focusin", event => {
+  if (event.target.closest(".combined-trend-hit-surface")
+    && combinedTrendHoverIndex == null) {
+    showCombinedTrendHover(0);
+  }
+});
+$("combined-trend-chart").addEventListener("focusout", event => {
+  if (!event.relatedTarget
+    || !$("combined-trend-chart").contains(event.relatedTarget)) {
+    clearCombinedTrendHover();
+  }
+});
+$("combined-trend-chart").addEventListener("keydown", event => {
+  if (!combinedTrendState?.series?.length) return;
+  const last = combinedTrendState.series.length - 1;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    clearCombinedTrendHover();
+    return;
+  }
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight"
+    && event.key !== "Home" && event.key !== "End") {
+    return;
+  }
+  event.preventDefault();
+  const current = combinedTrendHoverIndex
+    ?? (event.key === "ArrowLeft" || event.key === "End" ? 0 : last);
+  const next = event.key === "Home"
+    ? 0
+    : event.key === "End"
+      ? last
+      : Math.max(0, Math.min(last, current + (event.key === "ArrowLeft" ? -1 : 1)));
+  showCombinedTrendHover(next);
+});
 document.querySelectorAll("[data-single-analysis-metric]").forEach(button => {
   button.onclick = () => {
     singleAnalysisMetric = button.dataset.singleAnalysisMetric;
@@ -6137,6 +7262,7 @@ $("detail-content").addEventListener("dragend", () => {
 });
 window.addEventListener("resize", () => {
   if (dayData) renderTrend();
+  if (combinedTrendState) renderCombinedTrend();
   if (singleAnalysisState) renderSingleAnalysisChart();
   if ($("meter-trend").open && meterTrendState?.hours) {
     renderMeterTrendChart(meterTrendState);
@@ -6157,9 +7283,13 @@ applyDisplayTimezoneLabels();
     warehouses = catalog.warehouses || [];
     if (!sites.length) throw Error("没有场地数据");
     populateSiteSelector();
+    populateCombinedTrendWarehouses();
+    syncCombinedTrendScopeControls();
     populateDates();
     if (!dates.length) throw Error("没有日期数据");
     await selectDate(selectedDate);
+    populateCombinedTrendDates();
+    await loadCombinedTrend();
   } catch (error) {
     setLoading(false);
     $("meta").textContent = "看板数据读取失败";
