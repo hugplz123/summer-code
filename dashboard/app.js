@@ -2929,21 +2929,39 @@ function combinedTrendLegendHTML() {
   }).join("");
 }
 
-function combinedTrendTooltipHTML(item, mode) {
+function combinedTrendTooltipHTML(item, mode, pointHit = null) {
   const definitions = combinedTrendState?.definitions
     || combinedTrendDefinitionsForScope();
-  const reading = (definition, digits = 1) => {
+  const readingValue = (definition, digits = 1) => {
     const value = trendNumber(definition, item);
     const number = value == null
       ? "—"
       : Number(value).toLocaleString("zh-CN", {
         maximumFractionDigits: digits,
       });
-    return `<span>${esc(definition.label)}</span><b>${number} ${esc(definition.unit)}</b>`;
+    return `${number} ${definition.unit}`;
   };
+  const reading = (definition, digits = 1) => {
+    return `<span>${esc(definition.label)}</span><b>${esc(readingValue(definition, digits))}</b>`;
+  };
+  if (pointHit) {
+    const definition = pointHit.definition;
+    return `<div class="combined-trend-tooltip-head">
+        <strong>${esc(combinedTrendFullLabel(item, mode))}</strong>
+        <span>单点数据</span>
+      </div>
+      <div class="combined-trend-tooltip-single ${esc(definition.className)}">
+        <i></i>
+        <span>${esc(definition.label)}</span>
+        <b>${esc(readingValue(
+          definition,
+          definition.panel === "ratio" ? 2 : 1,
+        ))}</b>
+      </div>`;
+  }
   return `<div class="combined-trend-tooltip-head">
       <strong>${esc(combinedTrendFullLabel(item, mode))}</strong>
-      <span>${mode === "daily" ? "有效小时等权平均 · 功耗比按样本加权" : "该 UTC 小时汇总"}</span>
+      <span>该时间点全部系列 · ${mode === "daily" ? "有效小时等权平均" : "该 UTC 小时汇总"}</span>
     </div>
     <div class="combined-trend-tooltip-section">
       <em>温度</em>
@@ -2969,12 +2987,25 @@ function combinedTrendTooltipHTML(item, mode) {
 
 function clearCombinedTrendHover() {
   combinedTrendHoverIndex = null;
-  $("combined-trend-tooltip").hidden = true;
+  const tooltip = $("combined-trend-tooltip");
+  tooltip.hidden = true;
+  tooltip.classList.remove("is-point", "is-axis");
+  $("combined-trend-chart").style.cursor = "";
   const layer = document.querySelector("#combined-trend-hover-layer");
   if (layer) layer.innerHTML = "";
 }
 
-function showCombinedTrendHover(index) {
+function combinedTrendPointFromEvent(event) {
+  if (!combinedTrendState?.pointsByDefinition) return null;
+  return nearestChartPoint(
+    $("combined-trend-chart"),
+    combinedTrendState,
+    combinedTrendState.pointsByDefinition,
+    event,
+  );
+}
+
+function showCombinedTrendHover(index, pointHit = null) {
   const state = combinedTrendState;
   if (!state?.series?.length || !Number.isInteger(index)
     || index < 0 || index >= state.series.length) {
@@ -2982,14 +3013,16 @@ function showCombinedTrendHover(index) {
     return;
   }
   combinedTrendHoverIndex = index;
+  $("combined-trend-chart").style.cursor = pointHit ? "pointer" : "default";
   const item = state.series[index];
   const x = state.x(index);
-  const hoverLines = state.panelLayouts.map(panelLayout =>
+  const hoverLines = pointHit ? "" : state.panelLayouts.map(panelLayout =>
     `<line class="combined-trend-hover-line" x1="${x}" x2="${x}" y1="${panelLayout.plotTop}" y2="${panelLayout.plotBottom}"/>`
   ).join("");
   const definitions = state.definitions
     || combinedTrendDefinitionsForScope(state.scope || combinedTrendScope);
-  const hoverPoints = definitions.map(definition => {
+  const activeDefinitions = pointHit ? [pointHit.definition] : definitions;
+  const hoverPoints = activeDefinitions.map(definition => {
     const value = trendNumber(definition, item);
     const panelLayout = state.panelLayouts.find(panel =>
       panel.key === definition.panel
@@ -2997,12 +3030,15 @@ function showCombinedTrendHover(index) {
     const scale = state.scales.get(definition.panel);
     if (value == null || !panelLayout || !scale) return "";
     const y = state.y(panelLayout, scale, value);
-    return `<circle class="combined-trend-hover-point ${definition.className}" cx="${x}" cy="${y}" r="3.8"/>`;
+    return `<circle class="combined-trend-hover-halo ${definition.className}" cx="${x}" cy="${y}" r="8"/>
+      <circle class="combined-trend-hover-point ${definition.className}" cx="${x}" cy="${y}" r="4"/>`;
   }).join("");
   const layer = document.querySelector("#combined-trend-hover-layer");
   if (layer) layer.innerHTML = `${hoverLines}${hoverPoints}`;
   const tooltip = $("combined-trend-tooltip");
-  tooltip.innerHTML = combinedTrendTooltipHTML(item, state.mode);
+  tooltip.classList.toggle("is-point", Boolean(pointHit));
+  tooltip.classList.toggle("is-axis", !pointHit);
+  tooltip.innerHTML = combinedTrendTooltipHTML(item, state.mode, pointHit);
   const chartRect = $("combined-trend-chart").getBoundingClientRect();
   const tooltipWidth = Math.min(285, chartRect.width - 16);
   const left = Math.max(
@@ -3744,6 +3780,7 @@ function renderTrend() {
     plotW, plotH, metric: trendMetric, mode: trendMode,
     environmentGroup: environmentMode ? environmentView : null,
     environmentMeasure: environmentMode ? environmentMeasure : null,
+    pointsByDefinition, x, y,
   };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("width", width);
@@ -3754,6 +3791,7 @@ function renderTrend() {
     ${missingBands}${grid}${meanY == null ? "" : `<line class="chart-mean" x1="${pad.left}" x2="${width - pad.right}" y1="${meanY}" y2="${meanY}"/>`}
     ${selection}
     ${linePaths}
+    <g id="trend-hover-layer" aria-hidden="true"></g>
     ${hits}${currentPoints}${labels}`;
 }
 
@@ -3852,134 +3890,286 @@ function renderHumidityTrend(series, dailyMode, selectedKey) {
   humidityTrendState = {
     series, definitions, width, height, pad, minValue, maxValue,
     plotW, plotH, mode: trendMode, metric: "humidity",
+    pointsByDefinition, x, y,
   };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("width", width);
   svg.setAttribute("height", height);
-  svg.innerHTML = `${missingBands}${grid}${selection}${linePaths}${hits}${currentPoints}${labels}`;
+  svg.innerHTML = `${missingBands}${grid}${selection}${linePaths}
+    <g id="environment-humidity-hover-layer" aria-hidden="true"></g>
+    ${hits}${currentPoints}${labels}`;
+}
+
+function chartPointerPosition(svg, state, event) {
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return {
+    rect,
+    x: (event.clientX - rect.left) * state.width / rect.width,
+    y: (event.clientY - rect.top) * state.height / rect.height,
+    scaleX: state.width / rect.width,
+    scaleY: state.height / rect.height,
+  };
+}
+
+function nearestChartPoint(svg, state, pointsByDefinition, event) {
+  const pointer = chartPointerPosition(svg, state, event);
+  if (!pointer) return null;
+  const toleranceX = 9 * pointer.scaleX;
+  const toleranceY = 9 * pointer.scaleY;
+  let nearest = null;
+  for (const definition of state.definitions) {
+    const points = pointsByDefinition.get(definition.key) || [];
+    points.forEach((point, index) => {
+      if (!point) return;
+      const dx = Math.abs(point[0] - pointer.x) / Math.max(1, toleranceX);
+      const dy = Math.abs(point[1] - pointer.y) / Math.max(1, toleranceY);
+      const distance = Math.hypot(dx, dy);
+      if (distance > 1 || (nearest && nearest.distance <= distance)) return;
+      nearest = {
+        definition,
+        index,
+        x: point[0],
+        y: point[1],
+        distance,
+      };
+    });
+  }
+  return nearest;
+}
+
+function nearestPointLayer(svg, state, layers, event) {
+  const pointer = chartPointerPosition(svg, state, event);
+  if (!pointer) return null;
+  const toleranceX = 9 * pointer.scaleX;
+  const toleranceY = 9 * pointer.scaleY;
+  let nearest = null;
+  for (const layer of layers) {
+    layer.points.forEach((point, index) => {
+      if (!point) return;
+      const dx = Math.abs(point[0] - pointer.x) / Math.max(1, toleranceX);
+      const dy = Math.abs(point[1] - pointer.y) / Math.max(1, toleranceY);
+      const distance = Math.hypot(dx, dy);
+      if (distance > 1 || (nearest && nearest.distance <= distance)) return;
+      nearest = {
+        ...layer,
+        index,
+        x: point[0],
+        y: point[1],
+        distance,
+      };
+    });
+  }
+  return nearest;
+}
+
+function chartHoverLayerHTML(state, index, pointHit) {
+  if (!Number.isInteger(index) || index < 0 || index >= state.series.length) {
+    return "";
+  }
+  const x = state.x(index);
+  const line = pointHit ? "" : `<line class="chart-hover-line"
+      x1="${x}" x2="${x}" y1="${state.pad.top}"
+      y2="${state.pad.top + state.plotH}"/>`;
+  const definitions = pointHit
+    ? [pointHit.definition]
+    : state.definitions;
+  const points = definitions.map(definition => {
+    const point = state.pointsByDefinition.get(definition.key)?.[index];
+    if (!point) return "";
+    return `<circle class="chart-hover-halo ${definition.className}"
+        cx="${point[0]}" cy="${point[1]}" r="8"/>
+      <circle class="chart-hover-point ${definition.className}"
+        cx="${point[0]}" cy="${point[1]}" r="4"/>`;
+  }).join("");
+  return `${line}${points}`;
+}
+
+function chartReadingText(definition, item) {
+  const value = chartNumber(definition, item);
+  return definition.key === "ratio"
+    ? `${fmtRatio(value)} ${definition.unit}`
+    : `${fmt(value)} ${definition.unit}`;
+}
+
+function chartTooltipRowsHTML(definitions, item) {
+  return definitions.map(definition => `
+    <div class="chart-tooltip-row ${definition.className}">
+      <i></i><span>${esc(definition.label)}</span>
+      <b>${esc(chartReadingText(definition, item))}</b>
+    </div>`).join("");
+}
+
+function positionChartTooltip(svg, tooltip, anchorX, anchorY) {
+  tooltip.hidden = false;
+  tooltip.style.left = "0px";
+  tooltip.style.top = "0px";
+  const displayedWidth = svg.getBoundingClientRect().width || svg.clientWidth;
+  const tooltipWidth = tooltip.offsetWidth;
+  const left = Math.max(
+    tooltipWidth / 2 + 8,
+    Math.min(displayedWidth - tooltipWidth / 2 - 8, anchorX),
+  );
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${Math.max(12, anchorY)}px`;
+}
+
+function clearTrendHover(svg, tooltip, layerId) {
+  tooltip.hidden = true;
+  tooltip.classList.remove("is-point", "is-axis");
+  svg.style.cursor = "";
+  const layer = svg.querySelector(`#${layerId}`);
+  if (layer) layer.innerHTML = "";
 }
 
 function showHumidityTooltip(event) {
   if (!humidityTrendState) return;
   const svg = $("environment-humidity-trend");
   const tooltip = $("environment-humidity-tooltip");
-  const rect = svg.getBoundingClientRect();
-  const scale = humidityTrendState.width / rect.width;
-  const relativeX = (event.clientX - rect.left) * scale;
-  const { series, pad, plotW, plotH, minValue, maxValue } = humidityTrendState;
-  const index = Math.round(
-    (relativeX - pad.left) / Math.max(1, plotW) * (series.length - 1),
+  const state = humidityTrendState;
+  const pointHit = nearestChartPoint(
+    svg,
+    state,
+    state.pointsByDefinition,
+    event,
   );
-  if (index < 0 || index >= series.length) {
-    tooltip.hidden = true;
+  const pointer = chartPointerPosition(svg, state, event);
+  if (!pointer) return;
+  const index = pointHit?.index ?? Math.round(
+    (pointer.x - state.pad.left)
+      / Math.max(1, state.plotW)
+      * (state.series.length - 1),
+  );
+  if (index < 0 || index >= state.series.length) {
+    clearTrendHover(
+      svg,
+      tooltip,
+      "environment-humidity-hover-layer",
+    );
     return;
   }
-  const item = series[index];
-  const dateText = humidityTrendState.mode === "daily"
+  const item = state.series[index];
+  const dateText = state.mode === "daily"
     ? item.periodLabel
     : hourLabel(Number(item.key));
-  if (!item.environmentAvailable) {
-    const missingScope = humidityTrendState.mode === "daily"
+  svg.style.cursor = pointHit ? "pointer" : "default";
+  const layer = svg.querySelector("#environment-humidity-hover-layer");
+  if (layer) layer.innerHTML = chartHoverLayerHTML(state, index, pointHit);
+  tooltip.classList.toggle("is-point", Boolean(pointHit));
+  tooltip.classList.toggle("is-axis", !pointHit);
+  if (pointHit) {
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong>
+        <span>单点数据</span>
+      </div>
+      ${chartTooltipRowsHTML([pointHit.definition], item)}`;
+  }
+  else if (!item.environmentAvailable) {
+    const missingScope = state.mode === "daily"
       ? "该数据日没有环境温湿度小时记录，曲线在此断开"
       : "该小时没有环境温湿度小时记录，曲线在此断开";
-    tooltip.innerHTML = `<strong>环境湿度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}</span>`;
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong>
+        <span>环境湿度数据缺失</span>
+      </div>
+      <p class="chart-tooltip-message">${esc(missingScope)}</p>`;
   }
   else {
-    tooltip.innerHTML = `<span>${esc(dateText)}</span>
-      <div class="tooltip-series">
-        <span><i style="color:#c47a32"></i>场地环境湿度</span><b>${fmt(item.siteEnvironmentHumidity)}%</b>
-        <span><i style="color:#247b78"></i>矿箱环境湿度</span><b>${fmt(item.containerEnvironmentHumidity)}%</b>
-      </div>`;
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong>
+        <span>该时间点全部系列</span>
+      </div>
+      ${chartTooltipRowsHTML(state.definitions, item)}`;
   }
-  const humidityValue = item.containerEnvironmentHumidity
-    ?? item.siteEnvironmentHumidity;
-  const xPos = pad.left + plotW * index / Math.max(series.length - 1, 1);
-  const yPos = humidityValue == null ? pad.top
-    : pad.top + plotH * (1 - (humidityValue - minValue)
-      / Math.max(0.001, maxValue - minValue));
-  tooltip.style.left = `${Math.max(75, Math.min(rect.width - 75, xPos / scale))}px`;
-  tooltip.style.top = `${yPos / scale - 8}px`;
-  tooltip.hidden = false;
+  const anchorX = (pointHit?.x ?? state.x(index)) / state.width
+    * pointer.rect.width;
+  const anchorY = pointHit
+    ? pointHit.y / state.height * pointer.rect.height - 10
+    : 10;
+  positionChartTooltip(svg, tooltip, anchorX, anchorY);
 }
 
 function showTooltip(event) {
   if (!trendState) return;
   const svg = $("trend");
   const tooltip = $("chart-tooltip");
-  const rect = svg.getBoundingClientRect();
-  const scale = trendState.width / rect.width;
-  const relativeX = (event.clientX - rect.left) * scale;
-  const {
-    series, primary, pad, plotW, plotH, minValue, maxValue,
-  } = trendState;
-  const index = Math.round((relativeX - pad.left) / Math.max(1, plotW) * (series.length - 1));
-  if (index < 0 || index >= series.length) { tooltip.hidden = true; return; }
+  const state = trendState;
+  const pointHit = nearestChartPoint(
+    svg,
+    state,
+    state.pointsByDefinition,
+    event,
+  );
+  const pointer = chartPointerPosition(svg, state, event);
+  if (!pointer) return;
+  const { series, primary } = state;
+  const index = pointHit?.index ?? Math.round(
+    (pointer.x - state.pad.left)
+      / Math.max(1, state.plotW)
+      * (series.length - 1),
+  );
+  if (index < 0 || index >= series.length) {
+    clearTrendHover(svg, tooltip, "trend-hover-layer");
+    return;
+  }
   const item = series[index];
   const detail = item.detail || {};
-  const dateText = trendState.mode === "daily"
+  const dateText = state.mode === "daily"
     ? item.periodLabel
     : hourLabel(Number(item.key));
   const coverage = trendMode === "daily" && detail.expected_hours
     ? ` · ${siteCoverageLabel(detail)}`
     : "";
-  const machineTemperatureMode = trendState.metric === "environment"
-    && trendState.environmentGroup === "machine-temperature";
-  const environmentTemperatureMode = trendState.metric === "environment"
-    && trendState.environmentGroup === "environment"
-    && trendState.environmentMeasure === "temperature";
-  const missingScope = trendState.mode === "daily"
+  const machineTemperatureMode = state.metric === "environment"
+    && state.environmentGroup === "machine-temperature";
+  const environmentTemperatureMode = state.metric === "environment"
+    && state.environmentGroup === "environment"
+    && state.environmentMeasure === "temperature";
+  const missingScope = state.mode === "daily"
     ? "该数据日"
     : "该小时";
-  if (machineTemperatureMode && !finite(item.machineTemperature)) {
-    tooltip.innerHTML = `<strong>矿机温度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有可用的矿箱内矿机温度汇总</span>`;
+  svg.style.cursor = pointHit ? "pointer" : "default";
+  const layer = svg.querySelector("#trend-hover-layer");
+  if (layer) layer.innerHTML = chartHoverLayerHTML(state, index, pointHit);
+  tooltip.classList.toggle("is-point", Boolean(pointHit));
+  tooltip.classList.toggle("is-axis", !pointHit);
+  if (pointHit) {
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong>
+        <span>单点数据${esc(coverage)}</span>
+      </div>
+      ${chartTooltipRowsHTML([pointHit.definition], item)}`;
+  }
+  else if (machineTemperatureMode && !finite(item.machineTemperature)) {
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong><span>矿机温度数据缺失</span>
+      </div><p class="chart-tooltip-message">${esc(missingScope)}没有可用的矿箱内矿机温度汇总</p>`;
   }
   else if (environmentTemperatureMode && !item.environmentAvailable) {
-    tooltip.innerHTML = `<strong>环境温度数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有被环境温湿度小时记录覆盖</span>`;
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong><span>环境温度数据缺失</span>
+      </div><p class="chart-tooltip-message">${esc(missingScope)}没有被环境温湿度小时记录覆盖</p>`;
   }
-  else if (item.missing && trendState.metric !== "environment") {
-    tooltip.innerHTML = `<strong>矿箱数据缺失</strong><span>${esc(dateText)}<br>${esc(missingScope)}没有被矿机小时汇总覆盖，不代表功率为 0 kW</span>`;
-  }
-  else if (trendState.metric === "ratio") {
-    tooltip.innerHTML = `<strong>${fmtRatio(item.ratio)} W/TH</strong><span>${esc(dateText)}${esc(coverage)}<br>矿箱整体功耗比样本 ${detail.power_ratio_sample_count ?? "—"} / ${detail.machine_count ?? "—"}</span>`;
-  }
-  else if (machineTemperatureMode) {
-    tooltip.innerHTML = `<span>${esc(dateText)}</span>
-      <div class="tooltip-series">
-        <span><i style="color:#8064a1"></i>矿机温度</span><b>${fmt(item.machineTemperature)} °C</b>
-      </div>`;
-  }
-  else if (environmentTemperatureMode) {
-    tooltip.innerHTML = `<span>${esc(dateText)}</span>
-      <div class="tooltip-series">
-        <span><i style="color:#c47a32"></i>场地环境温度</span><b>${fmt(item.siteEnvironmentTemperature)} °C</b>
-        <span><i style="color:#247b78"></i>矿箱环境温度</span><b>${fmt(item.containerEnvironmentTemperature)} °C</b>
-      </div>`;
+  else if (item.missing && state.metric !== "environment") {
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong><span>矿箱数据缺失</span>
+      </div><p class="chart-tooltip-message">${esc(missingScope)}没有被矿机小时汇总覆盖，不代表功率为 0 kW</p>`;
   }
   else {
-    const meterLabel = trendState.mode === "daily"
-      ? "当日电表平均功率" : "该小时电表实测功率";
-    const actualLabel = trendState.mode === "daily"
-      ? "当日矿箱平均功率" : "该小时矿箱实际功率";
-    const peakHourText = finite(item.meterPeakHour)
-      ? ` · 峰值小时 ${hourOnlyLabel(Number(item.meterPeakHour))}`
-      : "";
-    tooltip.innerHTML = `<span>${esc(dateText)}${esc(coverage)}</span>
-      <div class="tooltip-series">
-        <span><i style="color:#176b58"></i>${esc(meterLabel)}</span><b>${fmt(item.meterPower)} kW</b>
-        <span><i style="color:#477b9d"></i>${esc(actualLabel)}</span><b>${fmt(item.actualPower)} kW</b>
-        <span><i style="color:#d95836"></i>当日电表最大功率</span><b>${fmt(item.meterPeakPower)} kW${peakHourText}</b>
-      </div>`;
+    const meta = state.metric === "ratio"
+      ? `该时间点全部系列 · 样本 ${detail.power_ratio_sample_count ?? "—"} / ${detail.machine_count ?? "—"}`
+      : `该时间点全部系列${coverage}`;
+    tooltip.innerHTML = `<div class="chart-tooltip-head">
+        <strong>${esc(dateText)}</strong><span>${esc(meta)}</span>
+      </div>
+      ${chartTooltipRowsHTML(state.definitions, item)}`;
   }
-  const x = pad.left + (series.length === 1 ? plotW / 2 : plotW * index / (series.length - 1));
-  const primaryValue = chartNumber(primary, item)
-    ?? trendState.definitions
-      .map(definition => chartNumber(definition, item))
-      .find(value => value != null);
-  const yPos = primaryValue == null ? pad.top
-    : pad.top + plotH * (1 - (primaryValue - minValue) / (maxValue - minValue));
-  tooltip.style.left = `${Math.max(75, Math.min(rect.width - 75, x / scale))}px`;
-  tooltip.style.top = `${yPos / scale - 8}px`;
-  tooltip.hidden = false;
+  const anchorX = (pointHit?.x ?? state.x(index)) / state.width
+    * pointer.rect.width;
+  const anchorY = pointHit
+    ? pointHit.y / state.height * pointer.rect.height - 10
+    : 10;
+  positionChartTooltip(svg, tooltip, anchorX, anchorY);
 }
 
 async function selectDate(date, preferredHour) {
@@ -4043,12 +4233,17 @@ async function selectHour(hour) {
 }
 
 function bindTrendChart(svg, tooltip, showTooltipHandler) {
+  const hoverLayerId = svg.id === "trend"
+    ? "trend-hover-layer"
+    : "environment-humidity-hover-layer";
   svg.addEventListener("pointermove", showTooltipHandler);
-  svg.addEventListener("pointerleave", () => { tooltip.hidden = true; });
+  svg.addEventListener("pointerleave", () => {
+    clearTrendHover(svg, tooltip, hoverLayerId);
+  });
   svg.addEventListener("click", async event => {
     const target = event.target.closest("[data-chart-key]");
     if (!target) return;
-    tooltip.hidden = true;
+    clearTrendHover(svg, tooltip, hoverLayerId);
     if (trendMode === "daily") {
       await selectDate(target.dataset.chartKey, Number($("hour").value));
     } else {
@@ -4210,6 +4405,20 @@ function renderMeterTrendSummary(state) {
 function renderMeterTrendChart(state) {
   const svg = $("meter-trend-chart");
   const tooltip = $("meter-trend-tooltip");
+  const definitions = [
+    {
+      key: "meter",
+      label: "电表小时实测功率",
+      className: "meter",
+      unit: "kW",
+    },
+    {
+      key: "actual",
+      label: "矿箱小时实际功率",
+      className: "actual",
+      unit: "kW",
+    },
+  ];
   const meterValues = state.hours
     .filter(Boolean)
     .map(point => point.meterPower)
@@ -4220,6 +4429,8 @@ function renderMeterTrendChart(state) {
     .filter(value => Number.isFinite(Number(value)));
   if (!meterValues.length && !actualValues.length) {
     tooltip.hidden = true;
+    tooltip.classList.remove("is-point", "is-axis");
+    svg.style.cursor = "";
     svg.innerHTML = `<text class="meter-trend-empty" x="50%" y="48%" text-anchor="middle">当日没有可绘制的功率小时数据</text>`;
     return;
   }
@@ -4258,12 +4469,18 @@ function renderMeterTrendChart(state) {
       y1="${y(state.peakPower)}" y2="${y(state.peakPower)}">
       <title>当日电表最大功率 ${fmt(state.peakPower)} kW</title></line>`
     : "";
-  const meterPoints = state.hours.map((point, index) =>
-    point && finite(point.meterPower) ? [x(index), y(point.meterPower)] : null
-  );
-  const actualPoints = state.hours.map((point, index) =>
-    point && finite(point.actualPower) ? [x(index), y(point.actualPower)] : null
-  );
+  const pointsByDefinition = new Map([
+    ["meter", state.hours.map((point, index) =>
+      point && finite(point.meterPower)
+        ? [x(index), y(point.meterPower)] : null
+    )],
+    ["actual", state.hours.map((point, index) =>
+      point && finite(point.actualPower)
+        ? [x(index), y(point.actualPower)] : null
+    )],
+  ]);
+  const meterPoints = pointsByDefinition.get("meter");
+  const actualPoints = pointsByDefinition.get("actual");
   const meterPaths = chartSegments(meterPoints).map(segment =>
     segment.length > 1
       ? `<path class="meter-trend-line meter" d="${chartPath(segment)}"/>`
@@ -4311,17 +4528,23 @@ function renderMeterTrendChart(state) {
     ? state.hoveredHourIndex : null;
   const selectedPoint = selectedIndex == null
     ? null : state.hours[selectedIndex];
-  const selectedLine = selectedIndex == null ? ""
+  const hoveredDefinition = definitions.find(definition =>
+    definition.key === state.hoveredSeriesKey
+  );
+  const selectedLine = selectedIndex == null || hoveredDefinition ? ""
     : `<line class="meter-trend-selected-line" x1="${x(selectedIndex)}"
       x2="${x(selectedIndex)}" y1="${pad.top}" y2="${pad.top + plotH}"/>`;
-  const selectedPower = finite(selectedPoint?.meterPower)
-    ? selectedPoint.meterPower : selectedPoint?.actualPower;
-  const selectedMarks = selectedPoint && finite(selectedPower)
-    ? `<circle class="meter-trend-selected-halo"
-        cx="${x(selectedIndex)}" cy="${y(selectedPower)}" r="8"/>
-      <circle class="meter-trend-selected-point"
-        cx="${x(selectedIndex)}" cy="${y(selectedPower)}" r="4.2"/>`
-    : "";
+  const selectedDefinitions = hoveredDefinition ? [hoveredDefinition] : definitions;
+  const selectedValue = (definition, point) => definition.key === "meter"
+    ? point?.meterPower : point?.actualPower;
+  const selectedMarks = selectedIndex == null ? "" : selectedDefinitions.map(definition => {
+    const value = selectedValue(definition, selectedPoint);
+    if (!finite(value)) return "";
+    return `<circle class="meter-trend-hover-halo ${definition.className}"
+        cx="${x(selectedIndex)}" cy="${y(value)}" r="8"/>
+      <circle class="meter-trend-hover-point ${definition.className}"
+        cx="${x(selectedIndex)}" cy="${y(value)}" r="4"/>`;
+  }).join("");
   const tickHours = [0, 6, 12, 18, 23];
   const labels = tickHours.map(index =>
     `<text class="meter-trend-hour" x="${x(index)}" y="${height - 8}"
@@ -4332,24 +4555,44 @@ function renderMeterTrendChart(state) {
   svg.setAttribute("height", height);
   svg.innerHTML = `${missingBands}${grid}${references}${actualPaths}${meterPaths}${pointMarks}
     ${selectedLine}${selectedMarks}${labels}${hits}`;
+  state.definitions = definitions;
+  state.pointsByDefinition = pointsByDefinition;
+  state.x = x;
+  state.y = y;
+  state.width = width;
+  state.height = height;
+  state.pad = pad;
+  state.plotW = plotW;
+  state.plotH = plotH;
 
   if (selectedIndex == null) {
     tooltip.hidden = true;
+    tooltip.classList.remove("is-point", "is-axis");
     return;
   }
-  tooltip.innerHTML = selectedPoint
-    ? `<div class="meter-trend-tooltip-head">${finite(selectedPoint.meterPower) ? "采样时间" : "小时"}</div>
-      <div class="meter-trend-tooltip-time">${esc(
-        finite(selectedPoint.meterPower)
-          ? selectedPoint.sampleLabel
-          : hourLabel(hourForIndex(selectedIndex)),
-      )}</div>
-      <div class="meter-trend-tooltip-grid">
-        <span>电表小时实测功率</span><b>${finite(selectedPoint.meterPower) ? `${fmt(selectedPoint.meterPower)} kW` : "—"}</b>
-        <span>矿箱小时实际功率</span><b>${finite(selectedPoint.actualPower) ? `${fmt(selectedPoint.actualPower)} kW` : "—"}</b>
-      </div>`
-    : `<div class="meter-trend-tooltip-head">该小时无功率数据</div>
-      <div class="meter-trend-tooltip-time">${esc(hourLabel(hourForIndex(selectedIndex)))}</div>`;
+  tooltip.classList.toggle("is-point", Boolean(hoveredDefinition));
+  tooltip.classList.toggle("is-axis", !hoveredDefinition);
+  if (selectedPoint) {
+    const pointReading = definition =>
+      `<div class="meter-trend-tooltip-row ${definition.className}">
+        <i></i><span>${esc(definition.label)}</span>
+        <b>${finite(selectedValue(definition, selectedPoint))
+          ? `${fmt(selectedValue(definition, selectedPoint))} kW` : "—"}</b>
+      </div>`;
+    tooltip.innerHTML = `<div class="meter-trend-tooltip-head">
+        <strong>${esc(hourLabel(hourForIndex(selectedIndex)))}</strong>
+        <span>${hoveredDefinition ? "单点数据" : "该小时全部系列"}</span>
+      </div>
+      ${selectedDefinitions.map(pointReading).join("")}
+      ${selectedPoint.meterPower != null
+        ? `<div class="meter-trend-tooltip-time">电表采样 ${esc(selectedPoint.sampleLabel)}</div>`
+        : ""}`;
+  } else {
+    tooltip.innerHTML = `<div class="meter-trend-tooltip-head">
+        <strong>${esc(hourLabel(hourForIndex(selectedIndex)))}</strong>
+        <span>该小时无功率数据</span>
+      </div>`;
+  }
   tooltip.hidden = false;
   tooltip.style.left = "0px";
   tooltip.style.top = "0px";
@@ -4358,8 +4601,10 @@ function renderMeterTrendChart(state) {
   const tooltipWidth = tooltip.offsetWidth;
   const tooltipHeight = tooltip.offsetHeight;
   const anchorX = x(selectedIndex) * displayedWidth / width;
-  const anchorY = (finite(selectedPower)
-    ? y(selectedPower)
+  const anchorDefinition = hoveredDefinition || definitions[0];
+  const anchorValue = selectedValue(anchorDefinition, selectedPoint);
+  const anchorY = (finite(anchorValue)
+    ? y(anchorValue)
     : pad.top + plotH / 2) * displayedHeight / height;
   const preferredLeft = anchorX + tooltipWidth + 28 < displayedWidth
     ? anchorX + 12 : anchorX - tooltipWidth - 12;
@@ -4627,6 +4872,7 @@ function renderWarehouseEnvironmentTooltip(
     ? state.hoveredHourIndex : null;
   if (selectedIndex == null) {
     tooltip.hidden = true;
+    tooltip.classList.remove("is-point", "is-axis");
     return;
   }
   const slot = state.hours[selectedIndex];
@@ -4638,10 +4884,38 @@ function renderWarehouseEnvironmentTooltip(
     );
   const hour = slot?.hour
     ?? Number(`${compactDate(state.date)}${String(selectedIndex).padStart(2, "0")}`);
+  const pointEntry = state.hoveredWarehouseId
+    ? entries.find(entry => entry.warehouseId === state.hoveredWarehouseId)
+    : null;
+  tooltip.classList.toggle("is-point", Boolean(pointEntry));
+  tooltip.classList.toggle("is-axis", !pointEntry);
   if (!entries.length) {
     tooltip.innerHTML = `<div class="warehouse-environment-tooltip-head">该 UTC 小时无${esc(warehouseEnvironmentLabel(state.measure))}数据</div>
       <div class="warehouse-environment-tooltip-time">${esc(utcHourText(hour))}</div>
       <div class="warehouse-environment-tooltip-local">浏览器本地 ${esc(hourLabel(hour))}</div>`;
+  } else if (pointEntry) {
+    const unit = warehouseEnvironmentUnit(state.measure);
+    const warehouseIndex = state.warehouses.findIndex(item =>
+      item.warehouseId === pointEntry.warehouseId
+    );
+    const color = warehouseEnvironmentColor(
+      Math.max(0, warehouseIndex),
+      state.warehouses.length,
+    );
+    const sample = pointEntry.sampledAt
+      ? timestampLabel(pointEntry.sampledAt, true)
+      : "采样时间未记录";
+    tooltip.innerHTML = `
+      <div class="warehouse-environment-tooltip-head">
+        <strong>${esc(utcHourText(hour))}</strong>
+        <span>矿箱${esc(warehouseEnvironmentLabel(state.measure))} · 单点</span>
+      </div>
+      <div class="warehouse-environment-tooltip-single">
+        <i style="background:${color}"></i>
+        <span>${esc(pointEntry.warehouseName)}</span>
+        <b>${fmt(warehouseEnvironmentValue(pointEntry, state.measure))} ${unit}</b>
+      </div>
+      <div class="warehouse-environment-tooltip-local">采样 ${esc(sample)}</div>`;
   } else {
     const unit = warehouseEnvironmentUnit(state.measure);
     const highest = entries[0];
@@ -4683,7 +4957,9 @@ function renderWarehouseEnvironmentTooltip(
   const selectedValues = entries
     .map(entry => warehouseEnvironmentValue(entry, state.measure))
     .filter(value => value != null);
-  const anchorValue = selectedValues.length
+  const anchorValue = pointEntry
+    ? warehouseEnvironmentValue(pointEntry, state.measure)
+    : selectedValues.length
     ? selectedValues.reduce((total, value) => total + value, 0)
       / selectedValues.length
     : null;
@@ -4714,6 +4990,8 @@ function renderWarehouseEnvironmentChart(state) {
   );
   if (!values.length) {
     $("warehouse-environment-tooltip").hidden = true;
+    $("warehouse-environment-tooltip").classList.remove("is-point", "is-axis");
+    svg.style.cursor = "";
     svg.innerHTML =
       `<text class="warehouse-environment-empty" x="50%" y="48%" text-anchor="middle">当日没有可绘制的${esc(warehouseEnvironmentLabel(state.measure))}数据</text>`;
     return;
@@ -4751,7 +5029,7 @@ function renderWarehouseEnvironmentChart(state) {
       x="${Math.max(pad.left, x(index) - half)}" y="${pad.top}"
       width="${Math.max(1, half * 2)}" height="${plotH}"/>`;
   }).join("");
-  const paths = state.warehouses.map((warehouse, index) => {
+  const pointLayers = state.warehouses.map((warehouse, index) => {
     const points = state.hours.map((slot, hourIndex) => {
       const entry = (slot?.entries || []).find(item =>
         item.warehouseId === warehouse.warehouseId
@@ -4759,14 +5037,20 @@ function renderWarehouseEnvironmentChart(state) {
       const value = warehouseEnvironmentValue(entry, state.measure);
       return value == null ? null : [x(hourIndex), y(value)];
     });
-    const color = warehouseEnvironmentColor(index, state.warehouses.length);
-    return chartSegments(points).map(segment =>
+    return {
+      warehouse,
+      color: warehouseEnvironmentColor(index, state.warehouses.length),
+      points,
+    };
+  });
+  const paths = pointLayers.map(layer =>
+    chartSegments(layer.points).map(segment =>
       segment.length > 1
         ? `<path class="warehouse-environment-line"
-            d="${chartPath(segment)}" style="stroke:${color}"/>`
+            d="${chartPath(segment)}" style="stroke:${layer.color}"/>`
         : ""
-    ).join("");
-  }).join("");
+    ).join("")
+  ).join("");
   const hourForIndex = index => Number(
     `${compactDate(state.date)}${String(index).padStart(2, "0")}`,
   );
@@ -4788,25 +5072,24 @@ function renderWarehouseEnvironmentChart(state) {
   }).join("");
   const selectedIndex = Number.isInteger(state.hoveredHourIndex)
     ? state.hoveredHourIndex : null;
-  const selectedSlot = selectedIndex == null ? null : state.hours[selectedIndex];
-  const selectedLine = selectedIndex == null ? ""
+  const hoveredLayer = pointLayers.find(layer =>
+    layer.warehouse.warehouseId === state.hoveredWarehouseId
+  );
+  const selectedLine = selectedIndex == null || hoveredLayer ? ""
     : `<line class="warehouse-environment-selected-line"
         x1="${x(selectedIndex)}" x2="${x(selectedIndex)}"
         y1="${pad.top}" y2="${pad.top + plotH}"/>`;
+  const selectedLayers = hoveredLayer ? [hoveredLayer] : pointLayers;
   const selectedPoints = selectedIndex == null ? ""
-    : (selectedSlot?.entries || []).map(entry => {
-        const value = warehouseEnvironmentValue(entry, state.measure);
-        if (value == null) return "";
-        const warehouseIndex = state.warehouses.findIndex(item =>
-          item.warehouseId === entry.warehouseId
-        );
-        const color = warehouseEnvironmentColor(
-          Math.max(0, warehouseIndex),
-          state.warehouses.length,
-        );
-        return `<circle class="warehouse-environment-selected-point"
-          cx="${x(selectedIndex)}" cy="${y(value)}" r="3.2"
-          style="fill:${color}"/>`;
+    : selectedLayers.map(layer => {
+        const point = layer.points[selectedIndex];
+        if (!point) return "";
+        return `<circle class="warehouse-environment-hover-halo"
+            cx="${point[0]}" cy="${point[1]}" r="8"
+            style="stroke:${layer.color}"/>
+          <circle class="warehouse-environment-hover-point"
+            cx="${point[0]}" cy="${point[1]}" r="4"
+            style="fill:${layer.color}"/>`;
       }).join("");
   const tickHours = [0, 6, 12, 18, 23];
   const labels = tickHours.map(index =>
@@ -4818,6 +5101,14 @@ function renderWarehouseEnvironmentChart(state) {
   svg.setAttribute("height", height);
   svg.innerHTML = `${missingBands}${grid}${paths}
     ${selectedLine}${selectedPoints}${labels}${hits}`;
+  state.width = width;
+  state.height = height;
+  state.pad = pad;
+  state.plotW = plotW;
+  state.plotH = plotH;
+  state.x = x;
+  state.y = y;
+  state.pointLayers = pointLayers;
   renderWarehouseEnvironmentTooltip(
     state,
     svg,
@@ -4860,6 +5151,7 @@ function openWarehouseEnvironment() {
     hours: Array.from({ length: expectedHoursPerDay }, () => null),
     warehouses: [],
     hoveredHourIndex: null,
+    hoveredWarehouseId: null,
   };
   $("warehouse-environment-title").textContent =
     `${site.data_center_name} · 矿箱温湿度逐小时对比`;
@@ -4878,6 +5170,7 @@ function openWarehouseEnvironment() {
         ...parsed,
         measure: warehouseEnvironmentMeasure,
         hoveredHourIndex: null,
+        hoveredWarehouseId: null,
       };
       renderWarehouseEnvironment(warehouseEnvironmentState);
     })
@@ -5175,6 +5468,8 @@ function singleAnalysisPayloadState(payload, site, date) {
     date,
     warehouses: output,
     hoveredIndex: null,
+    hoveredWarehouseId: null,
+    hoveredSeriesKey: null,
   };
 }
 
@@ -5226,6 +5521,8 @@ function singleAnalysisSummaryPayloadState(payload, site, requestedDates) {
       date,
       warehouses: warehouseStates,
       hoveredIndex: null,
+      hoveredWarehouseId: null,
+      hoveredSeriesKey: null,
     };
   }
   return statesByDate;
@@ -5558,15 +5855,27 @@ function renderSingleAnalysisTooltip(
     ? singleAnalysisState.hoveredIndex : null;
   if (index == null) {
     tooltip.hidden = true;
+    tooltip.classList.remove("is-point", "is-axis");
     return;
   }
   const series = singleAnalysisSeries(singleAnalysisMetric);
+  const pointLayer = singleAnalysisState.hoveredWarehouseId
+    ? singleAnalysisState.pointLayers?.find(layer =>
+        layer.warehouse.warehouseId === singleAnalysisState.hoveredWarehouseId
+        && layer.item.key === singleAnalysisState.hoveredSeriesKey
+      )
+    : null;
+  const pointHit = Boolean(pointLayer?.points[index]);
+  const tooltipSeries = pointHit ? [pointLayer.item] : series;
   const tooltipSelected = singleAnalysisMode === "daily"
-    ? selected.slice(index, index + 1) : selected;
+    ? pointHit
+      ? [pointLayer.warehouse]
+      : selected.slice(index, index + 1)
+    : pointHit ? [pointLayer.warehouse] : selected;
   const mode = singleAnalysisMetricMode();
   const tooltipItems = tooltipSelected.map(warehouse => ({
     warehouse,
-    values: series.map(item => mode === "daily"
+    values: tooltipSeries.map(item => mode === "daily"
       ? singleAnalysisDailyValue(warehouse, singleAnalysisMetric, item.key)
       : mode === "seven-day"
         ? singleAnalysisSevenDayValue(
@@ -5602,7 +5911,7 @@ function renderSingleAnalysisTooltip(
       );
   });
   const rows = tooltipItems.map(({ warehouse, values }) => {
-    const readings = series.map((item, itemIndex) => {
+    const readings = tooltipSeries.map((item, itemIndex) => {
       const value = values[itemIndex];
       return `<span class="single-analysis-tooltip-reading${value == null ? " is-missing" : ""}">
         ${item.tooltipLabel ? `<small>${esc(item.tooltipLabel)}</small>` : ""}
@@ -5626,7 +5935,7 @@ function renderSingleAnalysisTooltip(
           warehouse.warehouseId,
         ),
         singleAnalysisMetric,
-        series[0].key,
+        tooltipSeries[0].key,
       ))
     : [];
   const sevenDayCoverage = sevenDayHourCounts.length
@@ -5652,11 +5961,18 @@ function renderSingleAnalysisTooltip(
           singleAnalysisSevenDayState.dates[index]
         )}`
       : `浏览器本地 ${hourLabel(singleAnalysisHourForIndex(index))}`;
+  const pointLabel = pointHit
+    ? `${pointLayer.warehouse.warehouseName} · ${
+        pointLayer.item.tooltipLabel || pointLayer.item.label || "单点"
+      }`
+    : "";
+  tooltip.classList.toggle("is-point", pointHit);
+  tooltip.classList.toggle("is-axis", !pointHit);
   tooltip.classList.toggle("is-many", tooltipSelected.length > 8);
-  tooltip.classList.toggle("is-multi", series.length > 1);
+  tooltip.classList.toggle("is-multi", tooltipSeries.length > 1);
   tooltip.innerHTML = `<div class="single-analysis-tooltip-head">
       <span>${esc(heading)}</span>
-      <small>${esc(local)}</small>
+      <small>${esc(pointHit ? pointLabel : local)}</small>
     </div><div class="single-analysis-tooltip-grid">${rows}</div>`;
   tooltip.hidden = false;
   tooltip.style.left = "0px";
@@ -5666,8 +5982,11 @@ function renderSingleAnalysisTooltip(
   const displayedHeight = svg.getBoundingClientRect().height || height;
   const tooltipWidth = tooltip.offsetWidth;
   const tooltipHeight = tooltip.offsetHeight;
-  const anchorX = x(index) * displayedWidth / width;
-  const anchorY = (pad.top + plotH * 0.34) * displayedHeight / height;
+  const pointPosition = pointHit ? pointLayer.points[index] : null;
+  const anchorX = (pointPosition ? pointPosition[0] : x(index))
+    * displayedWidth / width;
+  const anchorY = (pointPosition ? pointPosition[1] : pad.top + plotH * 0.34)
+    * displayedHeight / height;
   const preferredLeft = anchorX + tooltipWidth + 28 < displayedWidth
     ? anchorX + 12 : anchorX - tooltipWidth - 12;
   tooltip.style.left = `${Math.max(
@@ -5688,14 +6007,14 @@ function renderSingleAnalysisChart() {
   const svg = $("single-analysis-chart");
   const selected = singleAnalysisSelectedWarehouses();
   if (!selected.length) {
-    $("single-analysis-tooltip").hidden = true;
+    clearSingleAnalysisChartHover();
     svg.innerHTML =
       `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">选择矿箱后显示曲线</text>`;
     return;
   }
   const visible = singleAnalysisVisibleWarehouses();
   if (!visible.length) {
-    $("single-analysis-tooltip").hidden = true;
+    clearSingleAnalysisChartHover();
     svg.innerHTML =
       `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">已隐藏全部矿箱，点击图例恢复</text>`;
     return;
@@ -5710,7 +6029,7 @@ function renderSingleAnalysisChart() {
       || (singleAnalysisSevenDayLoadingKey === singleAnalysisContext()
         ? "正在读取近 7 天日均数据…"
         : "正在准备近 7 天日均数据…");
-    $("single-analysis-tooltip").hidden = true;
+    clearSingleAnalysisChartHover();
     svg.innerHTML =
       `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">${esc(message)}</text>`;
     return;
@@ -5757,7 +6076,7 @@ function renderSingleAnalysisChart() {
     }
   }
   if (!values.length) {
-    $("single-analysis-tooltip").hidden = true;
+    clearSingleAnalysisChartHover();
     svg.innerHTML =
       `<text class="single-analysis-empty" x="50%" y="48%" text-anchor="middle">所选矿箱没有可绘制的${esc(definition.label)}数据</text>`;
     return;
@@ -5827,6 +6146,15 @@ function renderSingleAnalysisChart() {
   const bars = [];
   const paths = [];
   const points = [];
+  const pointLayers = new Map();
+  const registerPointLayer = (warehouse, item, color, itemPoints) => {
+    pointLayers.set(`${warehouse.warehouseId}:${item.key}`, {
+      warehouse,
+      item,
+      color,
+      points: itemPoints,
+    });
+  };
   if (mode === "daily") {
     const baseY = pad.top + plotH;
     const groupWidth = plotW / Math.max(1, visible.length);
@@ -5847,6 +6175,12 @@ function renderSingleAnalysisChart() {
           x="${center - barWidth / 2}" y="${y(value)}"
           width="${barWidth}" height="${Math.max(1, baseY - y(value))}"
           rx="2" style="--series-color:${color}"/>`);
+        const itemPoints = Array.from(
+          { length: visible.length },
+          (_, index) => index === warehouseIndex
+            ? [center, y(value)] : null,
+        );
+        registerPointLayer(warehouse, item, color, itemPoints);
         points.push(`<circle class="single-analysis-point"
           cx="${center}" cy="${y(value)}" r="3.2"
           style="fill:${color}"/>`);
@@ -5865,6 +6199,7 @@ function renderSingleAnalysisChart() {
           );
           return value == null ? null : [x(index), y(value)];
         });
+        registerPointLayer(warehouse, item, color, itemPoints);
         chartSegments(itemPoints).forEach(segment => {
           if (segment.length > 1) {
             paths.push(`<path class="single-analysis-line${item.dash ? " is-meter" : ""}"
@@ -5890,6 +6225,7 @@ function renderSingleAnalysisChart() {
           );
           return value == null ? null : [x(index), y(value)];
         });
+        registerPointLayer(warehouse, item, color, itemPoints);
         chartSegments(itemPoints).forEach(segment => {
           if (segment.length > 1) {
             paths.push(`<path class="single-analysis-line${item.dash ? " is-meter" : ""}"
@@ -5906,10 +6242,24 @@ function renderSingleAnalysisChart() {
   }
   const hoveredIndex = Number.isInteger(singleAnalysisState.hoveredIndex)
     ? singleAnalysisState.hoveredIndex : null;
-  const selectedLine = hoveredIndex == null ? ""
+  const hoveredPointLayer = singleAnalysisState.hoveredWarehouseId
+    ? pointLayers.get(
+        `${singleAnalysisState.hoveredWarehouseId}:${singleAnalysisState.hoveredSeriesKey}`,
+      )
+    : null;
+  const hoveredPoint = hoveredPointLayer?.points[hoveredIndex];
+  const selectedLine = hoveredIndex == null || hoveredPoint ? ""
     : `<line class="single-analysis-selected-line"
         x1="${x(hoveredIndex)}" x2="${x(hoveredIndex)}"
         y1="${pad.top}" y2="${pad.top + plotH}"/>`;
+  const selectedMarks = hoveredPoint
+    ? `<circle class="single-analysis-hover-halo"
+        cx="${hoveredPoint[0]}" cy="${hoveredPoint[1]}" r="8"
+        style="stroke:${hoveredPointLayer.color}"/>
+      <circle class="single-analysis-hover-point"
+        cx="${hoveredPoint[0]}" cy="${hoveredPoint[1]}" r="4"
+        style="fill:${hoveredPointLayer.color}"/>`
+    : "";
   const pointCount = mode === "hourly"
     ? expectedHoursPerDay
     : mode === "daily" ? visible.length : sevenDates.length;
@@ -5950,7 +6300,15 @@ function renderSingleAnalysisChart() {
   svg.setAttribute("width", width);
   svg.setAttribute("height", height);
   svg.innerHTML = `${missingBands}${grid}${bars.join("")}${paths.join("")}
-    ${points.join("")}${selectedLine}${xLabels}${hits}`;
+    ${points.join("")}${selectedLine}${selectedMarks}${xLabels}${hits}`;
+  singleAnalysisState.width = width;
+  singleAnalysisState.height = height;
+  singleAnalysisState.pad = pad;
+  singleAnalysisState.plotW = plotW;
+  singleAnalysisState.plotH = plotH;
+  singleAnalysisState.x = x;
+  singleAnalysisState.y = y;
+  singleAnalysisState.pointLayers = [...pointLayers.values()];
   renderSingleAnalysisTooltip(visible, x, width, height, pad, plotH);
 }
 
@@ -6024,7 +6382,32 @@ function renderSingleAnalysis() {
   iconize();
 }
 
-function singleAnalysisHover(index) {
+function clearSingleAnalysisChartHover() {
+  const tooltip = $("single-analysis-tooltip");
+  tooltip.hidden = true;
+  tooltip.classList.remove("is-point", "is-axis");
+  $("single-analysis-chart").style.cursor = "";
+}
+
+function resetSingleAnalysisHover() {
+  if (!singleAnalysisState) return;
+  singleAnalysisState.hoveredIndex = null;
+  singleAnalysisState.hoveredWarehouseId = null;
+  singleAnalysisState.hoveredSeriesKey = null;
+  clearSingleAnalysisChartHover();
+}
+
+function singleAnalysisPointFromEvent(event) {
+  if (!singleAnalysisState?.pointLayers?.length) return null;
+  return nearestPointLayer(
+    $("single-analysis-chart"),
+    singleAnalysisState,
+    singleAnalysisState.pointLayers,
+    event,
+  );
+}
+
+function singleAnalysisHover(index, pointHit = null) {
   const pointCount = singleAnalysisMode === "hourly"
     ? expectedHoursPerDay
     : singleAnalysisMode === "daily"
@@ -6035,20 +6418,42 @@ function singleAnalysisHover(index) {
   if (!singleAnalysisState
     || !Number.isInteger(index)
     || index < 0
-    || index >= pointCount
-    || singleAnalysisState.hoveredIndex === index) {
+    || index >= pointCount) {
+    return;
+  }
+  const warehouseId = pointHit?.warehouse.warehouseId ?? null;
+  const seriesKey = pointHit?.item.key ?? null;
+  if (singleAnalysisState.hoveredIndex === index
+    && singleAnalysisState.hoveredWarehouseId === warehouseId
+    && singleAnalysisState.hoveredSeriesKey === seriesKey) {
     return;
   }
   singleAnalysisState.hoveredIndex = index;
+  singleAnalysisState.hoveredWarehouseId = warehouseId;
+  singleAnalysisState.hoveredSeriesKey = seriesKey;
+  $("single-analysis-chart").style.cursor = pointHit ? "pointer" : "default";
   renderSingleAnalysisChart();
 }
 
 function clearSingleAnalysisHover() {
-  if (!singleAnalysisState || singleAnalysisState.hoveredIndex == null) {
+  if (!singleAnalysisState
+    || (singleAnalysisState.hoveredIndex == null
+      && singleAnalysisState.hoveredWarehouseId == null
+      && singleAnalysisState.hoveredSeriesKey == null)) {
     return;
   }
-  singleAnalysisState.hoveredIndex = null;
+  resetSingleAnalysisHover();
   renderSingleAnalysisChart();
+}
+
+function singleAnalysisHoverFromChart(event) {
+  if (!singleAnalysisState) return;
+  const pointHit = singleAnalysisPointFromEvent(event);
+  const target = event.target.closest("[data-single-analysis-index]");
+  const index = pointHit?.index
+    ?? Number(target?.dataset.singleAnalysisIndex);
+  if (!Number.isInteger(index)) return;
+  singleAnalysisHover(index, pointHit);
 }
 
 function detailContextKey(context) {
@@ -6850,13 +7255,28 @@ $("coverage-dialog").addEventListener("close", () => {
   coverageDialogState = null;
   coverageDialogFilter = null;
 });
-function hoverMeterTrendHourFromChart(target) {
-  if (!meterTrendState?.hours || !target) return;
-  const hourIndex = Number(target.dataset.meterTrendHour);
+function hoverMeterTrendHourFromChart(event) {
+  if (!meterTrendState?.hours || !event) return;
+  const svg = $("meter-trend-chart");
+  const target = event.target.closest("[data-meter-trend-hour]");
+  const pointHit = meterTrendState.pointsByDefinition
+    ? nearestChartPoint(
+        svg,
+        meterTrendState,
+        meterTrendState.pointsByDefinition,
+        event,
+      )
+    : null;
+  const hourIndex = pointHit?.index
+    ?? Number(target?.dataset.meterTrendHour);
   if (!Number.isInteger(hourIndex)
     || hourIndex < 0 || hourIndex >= expectedHoursPerDay) return;
-  if (meterTrendState.hoveredHourIndex === hourIndex) return;
+  const seriesKey = pointHit?.definition.key ?? null;
+  svg.style.cursor = pointHit ? "pointer" : "default";
+  if (meterTrendState.hoveredHourIndex === hourIndex
+    && meterTrendState.hoveredSeriesKey === seriesKey) return;
   meterTrendState.hoveredHourIndex = hourIndex;
+  meterTrendState.hoveredSeriesKey = seriesKey;
   renderMeterTrendChart(meterTrendState);
 }
 function clearMeterTrendHover() {
@@ -6864,18 +7284,16 @@ function clearMeterTrendHover() {
     return;
   }
   meterTrendState.hoveredHourIndex = null;
+  meterTrendState.hoveredSeriesKey = null;
+  $("meter-trend-chart").style.cursor = "";
   renderMeterTrendChart(meterTrendState);
 }
 $("meter-trend-chart").addEventListener("pointermove", event => {
-  hoverMeterTrendHourFromChart(
-    event.target.closest("[data-meter-trend-hour]"),
-  );
+  hoverMeterTrendHourFromChart(event);
 });
 $("meter-trend-chart").addEventListener("pointerleave", clearMeterTrendHover);
 $("meter-trend-chart").addEventListener("focusin", event => {
-  hoverMeterTrendHourFromChart(
-    event.target.closest("[data-meter-trend-hour]"),
-  );
+  hoverMeterTrendHourFromChart(event);
 });
 $("meter-trend-chart").addEventListener("focusout", event => {
   if (!event.relatedTarget || !$("meter-trend-chart").contains(event.relatedTarget)) {
@@ -6883,16 +7301,14 @@ $("meter-trend-chart").addEventListener("focusout", event => {
   }
 });
 $("meter-trend-chart").addEventListener("click", event => {
-  hoverMeterTrendHourFromChart(
-    event.target.closest("[data-meter-trend-hour]"),
-  );
+  hoverMeterTrendHourFromChart(event);
 });
 $("meter-trend-chart").addEventListener("keydown", event => {
   if (event.key !== "Enter" && event.key !== " ") return;
   const target = event.target.closest("[data-meter-trend-hour]");
   if (!target) return;
   event.preventDefault();
-  hoverMeterTrendHourFromChart(target);
+  hoverMeterTrendHourFromChart(event);
 });
 $("meter-trend").addEventListener("click", event => {
   if (event.target === $("meter-trend")) closeMeterTrend();
@@ -6900,13 +7316,28 @@ $("meter-trend").addEventListener("click", event => {
 $("meter-trend").addEventListener("cancel", () => {
   meterTrendRequestVersion++;
 });
-function hoverWarehouseEnvironmentHourFromChart(target) {
-  if (!warehouseEnvironmentState?.hours || !target) return;
-  const hourIndex = Number(target.dataset.warehouseEnvironmentHour);
+function hoverWarehouseEnvironmentHourFromChart(event) {
+  if (!warehouseEnvironmentState?.hours || !event) return;
+  const svg = $("warehouse-environment-chart");
+  const target = event.target.closest("[data-warehouse-environment-hour]");
+  const pointHit = warehouseEnvironmentState.pointLayers
+    ? nearestPointLayer(
+        svg,
+        warehouseEnvironmentState,
+        warehouseEnvironmentState.pointLayers,
+        event,
+      )
+    : null;
+  const hourIndex = pointHit?.index
+    ?? Number(target?.dataset.warehouseEnvironmentHour);
   if (!Number.isInteger(hourIndex)
     || hourIndex < 0 || hourIndex >= expectedHoursPerDay) return;
-  if (warehouseEnvironmentState.hoveredHourIndex === hourIndex) return;
+  const warehouseId = pointHit?.warehouse.warehouseId ?? null;
+  svg.style.cursor = pointHit ? "pointer" : "default";
+  if (warehouseEnvironmentState.hoveredHourIndex === hourIndex
+    && warehouseEnvironmentState.hoveredWarehouseId === warehouseId) return;
   warehouseEnvironmentState.hoveredHourIndex = hourIndex;
+  warehouseEnvironmentState.hoveredWarehouseId = warehouseId;
   renderWarehouseEnvironmentChart(warehouseEnvironmentState);
 }
 function clearWarehouseEnvironmentHover() {
@@ -6915,17 +7346,15 @@ function clearWarehouseEnvironmentHover() {
     return;
   }
   warehouseEnvironmentState.hoveredHourIndex = null;
+  warehouseEnvironmentState.hoveredWarehouseId = null;
+  $("warehouse-environment-chart").style.cursor = "";
   renderWarehouseEnvironmentChart(warehouseEnvironmentState);
 }
 $("warehouse-environment-chart").addEventListener("pointermove", event => {
-  hoverWarehouseEnvironmentHourFromChart(
-    event.target.closest("[data-warehouse-environment-hour]"),
-  );
+  hoverWarehouseEnvironmentHourFromChart(event);
 });
 $("warehouse-environment-chart").addEventListener("focusin", event => {
-  hoverWarehouseEnvironmentHourFromChart(
-    event.target.closest("[data-warehouse-environment-hour]"),
-  );
+  hoverWarehouseEnvironmentHourFromChart(event);
 });
 $("warehouse-environment-chart").addEventListener("focusout", event => {
   if (!event.relatedTarget
@@ -6934,16 +7363,14 @@ $("warehouse-environment-chart").addEventListener("focusout", event => {
   }
 });
 $("warehouse-environment-chart").addEventListener("click", event => {
-  hoverWarehouseEnvironmentHourFromChart(
-    event.target.closest("[data-warehouse-environment-hour]"),
-  );
+  hoverWarehouseEnvironmentHourFromChart(event);
 });
 $("warehouse-environment-chart").addEventListener("keydown", event => {
   if (event.key !== "Enter" && event.key !== " ") return;
   const target = event.target.closest("[data-warehouse-environment-hour]");
   if (!target) return;
   event.preventDefault();
-  hoverWarehouseEnvironmentHourFromChart(target);
+  hoverWarehouseEnvironmentHourFromChart(event);
 });
 document.querySelector(".warehouse-environment-chart-wrap")
   .addEventListener("pointerleave", clearWarehouseEnvironmentHover);
@@ -6953,6 +7380,7 @@ document.querySelectorAll("[data-warehouse-environment-measure]").forEach(button
     if (!warehouseEnvironmentState) return;
     warehouseEnvironmentState.measure = warehouseEnvironmentMeasure;
     warehouseEnvironmentState.hoveredHourIndex = null;
+    warehouseEnvironmentState.hoveredWarehouseId = null;
     renderWarehouseEnvironment(warehouseEnvironmentState);
   };
 });
@@ -7069,16 +7497,22 @@ $("combined-trend-end-hour").onchange = async () => {
   await loadCombinedTrend();
 };
 $("combined-trend-chart").addEventListener("pointermove", event => {
-  showCombinedTrendHover(combinedTrendIndexFromEvent(event));
+  showCombinedTrendHover(
+    combinedTrendIndexFromEvent(event),
+    combinedTrendPointFromEvent(event),
+  );
 });
 $("combined-trend-chart").addEventListener("pointerleave", clearCombinedTrendHover);
 $("combined-trend-chart").addEventListener("click", event => {
-  showCombinedTrendHover(combinedTrendIndexFromEvent(event));
+  showCombinedTrendHover(
+    combinedTrendIndexFromEvent(event),
+    combinedTrendPointFromEvent(event),
+  );
 });
 $("combined-trend-chart").addEventListener("focusin", event => {
   if (event.target.closest(".combined-trend-hit-surface")
     && combinedTrendHoverIndex == null) {
-    showCombinedTrendHover(0);
+    clearCombinedTrendHover();
   }
 });
 $("combined-trend-chart").addEventListener("focusout", event => {
@@ -7116,14 +7550,14 @@ document.querySelectorAll("[data-single-analysis-metric]").forEach(button => {
       && !singleAnalysisSupportsSevenDay()) {
       singleAnalysisMode = "daily";
     }
-    if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+    resetSingleAnalysisHover();
     renderSingleAnalysis();
   };
 });
 document.querySelectorAll("[data-single-analysis-mode]").forEach(button => {
   button.onclick = () => {
     singleAnalysisMode = button.dataset.singleAnalysisMode;
-    if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+    resetSingleAnalysisHover();
     renderSingleAnalysis();
     if (singleAnalysisMode === "seven-day") {
       ensureSingleAnalysisSevenDayData();
@@ -7141,7 +7575,7 @@ $("single-analysis-options").onchange = event => {
     singleAnalysisSelectedIds.delete(warehouseId);
     singleAnalysisHiddenIds.delete(warehouseId);
   }
-  singleAnalysisState.hoveredIndex = null;
+  resetSingleAnalysisHover();
   renderSingleAnalysis();
 };
 $("single-analysis-select-available").onclick = () => {
@@ -7153,13 +7587,13 @@ $("single-analysis-select-available").onclick = () => {
       singleAnalysisSelectedIds.add(warehouse.warehouseId);
     }
   }
-  singleAnalysisState.hoveredIndex = null;
+  resetSingleAnalysisHover();
   renderSingleAnalysis();
 };
 $("single-analysis-clear").onclick = () => {
   singleAnalysisSelectedIds.clear();
   singleAnalysisHiddenIds.clear();
-  if (singleAnalysisState) singleAnalysisState.hoveredIndex = null;
+  resetSingleAnalysisHover();
   renderSingleAnalysis();
 };
 $("single-analysis-legend").addEventListener("click", event => {
@@ -7171,7 +7605,7 @@ $("single-analysis-legend").addEventListener("click", event => {
   } else {
     singleAnalysisHiddenIds.add(warehouseId);
   }
-  singleAnalysisState.hoveredIndex = null;
+  resetSingleAnalysisHover();
   renderSingleAnalysisLegend();
   renderSingleAnalysisChart();
 });
@@ -7182,13 +7616,11 @@ document.addEventListener("click", event => {
   }
 });
 $("single-analysis-chart").addEventListener("pointermove", event => {
-  const target = event.target.closest("[data-single-analysis-index]");
-  if (target) singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+  singleAnalysisHoverFromChart(event);
 });
 $("single-analysis-chart").addEventListener("pointerleave", clearSingleAnalysisHover);
 $("single-analysis-chart").addEventListener("focusin", event => {
-  const target = event.target.closest("[data-single-analysis-index]");
-  if (target) singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+  singleAnalysisHoverFromChart(event);
 });
 $("single-analysis-chart").addEventListener("focusout", event => {
   if (!event.relatedTarget
@@ -7196,12 +7628,14 @@ $("single-analysis-chart").addEventListener("focusout", event => {
     clearSingleAnalysisHover();
   }
 });
+$("single-analysis-chart").addEventListener("click", event => {
+  singleAnalysisHoverFromChart(event);
+});
 $("single-analysis-chart").addEventListener("keydown", event => {
   if (event.key !== "Enter" && event.key !== " ") return;
-  const target = event.target.closest("[data-single-analysis-index]");
-  if (!target) return;
+  if (!event.target.closest("[data-single-analysis-index]")) return;
   event.preventDefault();
-  singleAnalysisHover(Number(target.dataset.singleAnalysisIndex));
+  singleAnalysisHoverFromChart(event);
 });
 $("detail-search").oninput = renderDetail;
 $("detail-content").addEventListener("click", event => {

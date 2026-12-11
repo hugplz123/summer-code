@@ -554,8 +554,43 @@ main.is-loading #metrics, main.is-loading .trend, main.is-loading .warehouse-gri
 .chart-current.machine-temperature { fill: #8064a1; }
 .chart-current.site-environment-humidity { fill: #c47a32; }
 .chart-current.container-environment-humidity { fill: #247b78; }
-.chart-hit { fill: transparent; cursor: pointer; outline: none; }
+.chart-hit { fill: transparent; cursor: inherit; outline: none; }
 .chart-hit:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.chart-hover-line {
+  stroke: #60736e;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: .68;
+  pointer-events: none;
+}
+.chart-hover-halo {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.chart-hover-point {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.chart-hover-halo.ratio,
+.chart-hover-point.ratio { stroke: var(--green); }
+.chart-hover-halo.actual,
+.chart-hover-point.actual { stroke: #477b9d; }
+.chart-hover-halo.meter,
+.chart-hover-point.meter { stroke: #176b58; }
+.chart-hover-halo.peak,
+.chart-hover-point.peak { stroke: #d95836; }
+.chart-hover-halo.site-environment,
+.chart-hover-point.site-environment,
+.chart-hover-halo.site-environment-humidity,
+.chart-hover-point.site-environment-humidity { stroke: #c47a32; }
+.chart-hover-halo.container-environment,
+.chart-hover-point.container-environment,
+.chart-hover-halo.container-environment-humidity,
+.chart-hover-point.container-environment-humidity { stroke: #247b78; }
+.chart-hover-halo.machine-temperature,
+.chart-hover-point.machine-temperature { stroke: #8064a1; }
 .chart-point {
   stroke: #fff;
   stroke-width: 1.2;
@@ -573,7 +608,7 @@ main.is-loading #metrics, main.is-loading .trend, main.is-loading .warehouse-gri
 .chart-point.container-environment-humidity { fill: #247b78; }
 .chart-hit-group:hover .chart-point,
 .chart-hit-group:focus-within .chart-point { opacity: 1; }
-.chart-hour { fill: #657476; font-size: 10px; cursor: pointer; }
+.chart-hour { fill: #657476; font-size: 10px; cursor: inherit; }
 .chart-hour:hover { fill: var(--green); }
 
 .toolbar { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 14px; gap: 12px; }
@@ -2886,9 +2921,23 @@ tbody tr:hover { background: #f4faf8; }
   stroke-width: 2;
   pointer-events: none;
 }
+.meter-trend-hover-halo {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.meter-trend-hover-point {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.meter-trend-hover-halo.meter,
+.meter-trend-hover-point.meter { stroke: #176b58; }
+.meter-trend-hover-halo.actual,
+.meter-trend-hover-point.actual { stroke: #477b9d; }
 .meter-trend-hit {
   fill: transparent;
-  cursor: crosshair;
+  cursor: inherit;
   outline: none;
 }
 .meter-trend-hit:hover,
@@ -3066,9 +3115,21 @@ tbody tr:hover { background: #f4faf8; }
   stroke-width: 1.2;
   vector-effect: non-scaling-stroke;
 }
+.warehouse-environment-hover-halo {
+  fill: #fff;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.warehouse-environment-hover-point {
+  stroke: #fff;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
 .warehouse-environment-hit {
   fill: transparent;
-  cursor: crosshair;
+  cursor: inherit;
   outline: none;
 }
 .warehouse-environment-hit:focus-visible {
@@ -3094,7 +3155,7 @@ tbody tr:hover { background: #f4faf8; }
   box-shadow: 0 8px 24px #14241f38;
   font-size: 10px;
   line-height: 1.45;
-  pointer-events: auto;
+  pointer-events: none;
 }
 .warehouse-environment-tooltip[hidden] {
   display: none;
@@ -3668,10 +3729,12 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.site-environment,
 .combined-trend-line.site-environment,
 .combined-trend-point.site-environment,
+.combined-trend-hover-halo.site-environment,
 .combined-trend-hover-point.site-environment,
 .combined-trend-legend-item > i.site-environment-humidity,
 .combined-trend-line.site-environment-humidity,
 .combined-trend-point.site-environment-humidity,
+.combined-trend-hover-halo.site-environment-humidity,
 .combined-trend-hover-point.site-environment-humidity {
   color: #c47a32;
   background-color: #c47a32;
@@ -3681,10 +3744,12 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.container-environment,
 .combined-trend-line.container-environment,
 .combined-trend-point.container-environment,
+.combined-trend-hover-halo.container-environment,
 .combined-trend-hover-point.container-environment,
 .combined-trend-legend-item > i.container-environment-humidity,
 .combined-trend-line.container-environment-humidity,
 .combined-trend-point.container-environment-humidity,
+.combined-trend-hover-halo.container-environment-humidity,
 .combined-trend-hover-point.container-environment-humidity {
   color: #247b78;
   background-color: #247b78;
@@ -3694,6 +3759,7 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.machine-temperature,
 .combined-trend-line.machine-temperature,
 .combined-trend-point.machine-temperature,
+.combined-trend-hover-halo.machine-temperature,
 .combined-trend-hover-point.machine-temperature {
   color: #8064a1;
   background-color: #8064a1;
@@ -3703,6 +3769,7 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.actual,
 .combined-trend-line.actual,
 .combined-trend-point.actual,
+.combined-trend-hover-halo.actual,
 .combined-trend-hover-point.actual {
   color: #477b9d;
   background-color: #477b9d;
@@ -3712,6 +3779,7 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.meter,
 .combined-trend-line.meter,
 .combined-trend-point.meter,
+.combined-trend-hover-halo.meter,
 .combined-trend-hover-point.meter {
   color: #176b58;
   background-color: #176b58;
@@ -3721,6 +3789,7 @@ tbody tr:hover { background: #f4faf8; }
 .combined-trend-legend-item > i.ratio,
 .combined-trend-line.ratio,
 .combined-trend-point.ratio,
+.combined-trend-hover-halo.ratio,
 .combined-trend-hover-point.ratio {
   color: #147960;
   background-color: #147960;
@@ -3801,10 +3870,16 @@ tbody tr:hover { background: #f4faf8; }
   pointer-events: none;
 }
 
+.combined-trend-hover-halo {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
 .combined-trend-hit-surface {
   fill: transparent;
   stroke: transparent;
-  cursor: crosshair;
+  cursor: inherit;
   pointer-events: all;
 }
 
@@ -4350,9 +4425,21 @@ tbody tr:hover { background: #f4faf8; }
   pointer-events: none;
 }
 
+.single-analysis-hover-halo {
+  fill: #fff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.single-analysis-hover-point {
+  stroke: #fff;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
 .single-analysis-hit {
   fill: transparent;
-  cursor: crosshair;
+  cursor: inherit;
   outline: none;
 }
 
@@ -4389,6 +4476,11 @@ tbody tr:hover { background: #f4faf8; }
 .single-analysis-tooltip.is-many.is-multi {
   width: min(460px, calc(100% - 20px));
   max-width: min(460px, calc(100% - 20px));
+}
+
+.single-analysis-tooltip.is-point {
+  width: max-content;
+  max-width: min(260px, calc(100% - 20px));
 }
 
 .single-analysis-tooltip[hidden] {
