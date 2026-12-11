@@ -4,9 +4,9 @@
   "base_token": "ElFJbNGGGaVxLGsi0bhlYjp5gdh",
   "table_id": "tblMgWKSaTOsx5Sw",
   "view_id": "vewlsAt3oa",
-  "synced_at": "2026-12-10T02:37:26.027142+00:00",
-  "record_count": 96,
-  "unique_mapping_count": 96,
+  "synced_at": "2026-12-11T02:16:36.670047+00:00",
+  "record_count": 129,
+  "unique_mapping_count": 129,
   "duplicate_keys": [],
   "records": [
     {
@@ -760,6 +760,72 @@
     {
       "model": "S21 Pro",
       "raw_model": "S21 Pro",
+      "api_field": "1 | 3600",
+      "raw_api_field": "1 | 3600",
+      "level": "HM-3600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "100",
+      "source_record_id": "reczz28jk8zDh0lo"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
+      "api_field": "1 | 3800",
+      "raw_api_field": "1 | 3800",
+      "level": "HM-3800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "101",
+      "source_record_id": "reczz28jk9Jixywe"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
+      "api_field": "1 | 4000",
+      "raw_api_field": "1 | 4000",
+      "level": "HM-4000W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "102",
+      "source_record_id": "reczz28jk9Wo5BWP"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
+      "api_field": "1 | 4200",
+      "raw_api_field": "1 | 4200",
+      "level": "HM-4200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "103",
+      "source_record_id": "reczz28jk9pttPPv"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
+      "api_field": "1 | 4400",
+      "raw_api_field": "1 | 4400",
+      "level": "HM-4400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "104",
+      "source_record_id": "reczz28jkA06gwQW"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
+      "api_field": "1 | 4600",
+      "raw_api_field": "1 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "105",
+      "source_record_id": "reczz28jkA9Pb1ce"
+    },
+    {
+      "model": "S21 Pro",
+      "raw_model": "S21 Pro",
       "api_field": "3",
       "raw_api_field": "3",
       "level": "官固-Low Power",
@@ -793,6 +859,83 @@
     {
       "model": "S21 Pro+",
       "raw_model": "S21 Pro+",
+      "api_field": "0 | 3600",
+      "raw_api_field": "0 | 3600",
+      "level": "HM-3600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "106",
+      "source_record_id": "reczz28jkAzVFbrr"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | 3800",
+      "raw_api_field": "0 | 3800",
+      "level": "HM-3800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "108",
+      "source_record_id": "reczz28jkBGFklzH"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | 4000",
+      "raw_api_field": "0 | 4000",
+      "level": "HM-4000W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "110",
+      "source_record_id": "reczz28jkBGFq629"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | 4200",
+      "raw_api_field": "0 | 4200",
+      "level": "HM-4200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "112",
+      "source_record_id": "reczz28jkBGFpsqF"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | 4400",
+      "raw_api_field": "0 | 4400",
+      "level": "HM-4400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "114",
+      "source_record_id": "reczz28jkBGFqBK7"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | 4600",
+      "raw_api_field": "0 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "116",
+      "source_record_id": "reczz28jkBGFnm9e"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "0 | NPM",
+      "raw_api_field": "0 | NPM",
+      "level": "HM-NPM",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "118",
+      "source_record_id": "reczz28jkBGFonpw"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
       "api_field": "1",
       "raw_api_field": "1",
       "level": "官固-Normal",
@@ -800,6 +943,72 @@
       "provider": "AntMiner",
       "sequence": "85",
       "source_record_id": "recvsxRU2gRFHN"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 3600",
+      "raw_api_field": "1 | 3600",
+      "level": "HM-3600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "107",
+      "source_record_id": "reczz28jkBGFl2rk"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 3800",
+      "raw_api_field": "1 | 3800",
+      "level": "HM-3800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "109",
+      "source_record_id": "reczz28jkBGFq0RS"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 4000",
+      "raw_api_field": "1 | 4000",
+      "level": "HM-4000W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "111",
+      "source_record_id": "reczz28jkBGFqO9B"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 4200",
+      "raw_api_field": "1 | 4200",
+      "level": "HM-4200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "113",
+      "source_record_id": "reczz28jkBGFn9wg"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 4400",
+      "raw_api_field": "1 | 4400",
+      "level": "HM-4400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "115",
+      "source_record_id": "reczz28jkBGFppwu"
+    },
+    {
+      "model": "S21 Pro+",
+      "raw_model": "S21 Pro+",
+      "api_field": "1 | 4600",
+      "raw_api_field": "1 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "117",
+      "source_record_id": "reczz28jkBGFq27R"
     },
     {
       "model": "S21 XP",
@@ -1002,6 +1211,17 @@
     {
       "model": "S21+",
       "raw_model": "S21+",
+      "api_field": "1 | 4600",
+      "raw_api_field": "1 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "124",
+      "source_record_id": "reczz28jkCkEknsR"
+    },
+    {
+      "model": "S21+",
+      "raw_model": "S21+",
       "api_field": "3",
       "raw_api_field": "3",
       "level": "官固-Low Power",
@@ -1035,6 +1255,83 @@
     {
       "model": "S21++",
       "raw_model": "S21++",
+      "api_field": "0 | 3600",
+      "raw_api_field": "0 | 3600",
+      "level": "HM-3600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "125",
+      "source_record_id": "reczz28jkDAlRHaI"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | 3800",
+      "raw_api_field": "0 | 3800",
+      "level": "HM-3800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "127",
+      "source_record_id": "reczz28jkDD7V2AX"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | 4000",
+      "raw_api_field": "0 | 4000",
+      "level": "HM-4000W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "129",
+      "source_record_id": "reczz28jkDD7WZHu"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | 4200",
+      "raw_api_field": "0 | 4200",
+      "level": "HM-4200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "131",
+      "source_record_id": "reczz28jkDD7SW2i"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | 4400",
+      "raw_api_field": "0 | 4400",
+      "level": "HM-4400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "133",
+      "source_record_id": "reczz28jkDD7Tdcu"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | 4600",
+      "raw_api_field": "0 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "135",
+      "source_record_id": "reczz28jkDD7T2zR"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "0 | NPM",
+      "raw_api_field": "0 | NPM",
+      "level": "HM-NPM",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "137",
+      "source_record_id": "reczz28jkDD7VFPP"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
       "api_field": "1",
       "raw_api_field": "1",
       "level": "官固-Normal",
@@ -1042,6 +1339,72 @@
       "provider": "AntMiner",
       "sequence": "84",
       "source_record_id": "recvsxMsepx8kw"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 3600",
+      "raw_api_field": "1 | 3600",
+      "level": "HM-3600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "119",
+      "source_record_id": "reczz28jkC01QaLW"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 3800",
+      "raw_api_field": "1 | 3800",
+      "level": "HM-3800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "120",
+      "source_record_id": "reczz28jkC6z6guQ"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 4000",
+      "raw_api_field": "1 | 4000",
+      "level": "HM-4000W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "121",
+      "source_record_id": "reczz28jkCGF7BeD"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 4200",
+      "raw_api_field": "1 | 4200",
+      "level": "HM-4200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "122",
+      "source_record_id": "reczz28jkCPMZeFv"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 4400",
+      "raw_api_field": "1 | 4400",
+      "level": "HM-4400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "123",
+      "source_record_id": "reczz28jkCZIJ4F3"
+    },
+    {
+      "model": "S21++",
+      "raw_model": "S21++",
+      "api_field": "1 | 4600",
+      "raw_api_field": "1 | 4600",
+      "level": "HM-4600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "136",
+      "source_record_id": "reczz28jkDD7V1yg"
     },
     {
       "model": "Z15 Pro",

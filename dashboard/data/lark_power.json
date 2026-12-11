@@ -5,8 +5,8 @@
   "base_token": "XTdGbnElFaESn4s7UXrlNuSUgDg",
   "table_id": "tblwSxBniWNTLzwD",
   "view_id": "vewn9RGor2",
-  "snapshot_date": "2026-12-09",
-  "synced_at": "2026-12-10T02:37:28.728041+00:00",
+  "snapshot_date": "2026-12-10",
+  "synced_at": "2026-12-11T02:16:38.564888+00:00",
   "record_count": 96,
   "records": [
     {
@@ -434,7 +434,7 @@
       "mounted_power_kw": 871.5504,
       "mounted_machine_count": 235,
       "reserved_power_kw": 893.8776,
-      "occupied_slots": 270,
+      "occupied_slots": 246,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -445,7 +445,7 @@
       "mounted_power_kw": 874.4568,
       "mounted_machine_count": 236,
       "reserved_power_kw": 892.8696,
-      "occupied_slots": 270,
+      "occupied_slots": 252,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -456,7 +456,7 @@
       "mounted_power_kw": 901.11,
       "mounted_machine_count": 247,
       "reserved_power_kw": 904.785,
-      "occupied_slots": 276,
+      "occupied_slots": 252,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -467,7 +467,7 @@
       "mounted_power_kw": 850.935,
       "mounted_machine_count": 240,
       "reserved_power_kw": 854.61,
-      "occupied_slots": 276,
+      "occupied_slots": 258,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -478,7 +478,7 @@
       "mounted_power_kw": 888.99,
       "mounted_machine_count": 247,
       "reserved_power_kw": 892.5,
-      "occupied_slots": 276,
+      "occupied_slots": 258,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -486,10 +486,10 @@
       "site": "Nimrod02",
       "warehouse_number": 4,
       "container_code": "US-NIMROD-02-C4",
-      "mounted_power_kw": 872.835,
+      "mounted_power_kw": 872.46,
       "mounted_machine_count": 248,
-      "reserved_power_kw": 876.135,
-      "occupied_slots": 276,
+      "reserved_power_kw": 875.76,
+      "occupied_slots": 252,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -500,7 +500,7 @@
       "mounted_power_kw": 917.76,
       "mounted_machine_count": 251,
       "reserved_power_kw": 921.435,
-      "occupied_slots": 276,
+      "occupied_slots": 258,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -511,7 +511,7 @@
       "mounted_power_kw": 893.76,
       "mounted_machine_count": 245,
       "reserved_power_kw": 897.435,
-      "occupied_slots": 276,
+      "occupied_slots": 246,
       "total_slots": 276,
       "power_limit_kw": 980.0
     },
@@ -522,7 +522,7 @@
       "mounted_power_kw": 906.9384,
       "mounted_machine_count": 246,
       "reserved_power_kw": 910.7016,
-      "occupied_slots": 270,
+      "occupied_slots": 258,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -533,7 +533,7 @@
       "mounted_power_kw": 904.6296,
       "mounted_machine_count": 243,
       "reserved_power_kw": 919.4808,
-      "occupied_slots": 270,
+      "occupied_slots": 264,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -544,7 +544,7 @@
       "mounted_power_kw": 889.56,
       "mounted_machine_count": 240,
       "reserved_power_kw": 900.6984,
-      "occupied_slots": 270,
+      "occupied_slots": 264,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -555,7 +555,7 @@
       "mounted_power_kw": 886.9896,
       "mounted_machine_count": 240,
       "reserved_power_kw": 894.2136,
-      "occupied_slots": 270,
+      "occupied_slots": 264,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -566,7 +566,7 @@
       "mounted_power_kw": 876.2208,
       "mounted_machine_count": 236,
       "reserved_power_kw": 917.0616,
-      "occupied_slots": 270,
+      "occupied_slots": 264,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -577,7 +577,7 @@
       "mounted_power_kw": 879.9336,
       "mounted_machine_count": 237,
       "reserved_power_kw": 913.3488,
-      "occupied_slots": 270,
+      "occupied_slots": 264,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -588,7 +588,7 @@
       "mounted_power_kw": 945.351,
       "mounted_machine_count": 248,
       "reserved_power_kw": 952.6275,
-      "occupied_slots": 270,
+      "occupied_slots": 258,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -599,7 +599,7 @@
       "mounted_power_kw": 940.8495,
       "mounted_machine_count": 248,
       "reserved_power_kw": 940.8495,
-      "occupied_slots": 270,
+      "occupied_slots": 258,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -610,7 +610,7 @@
       "mounted_power_kw": 958.9305,
       "mounted_machine_count": 252,
       "reserved_power_kw": 966.5205,
-      "occupied_slots": 270,
+      "occupied_slots": 258,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -621,7 +621,7 @@
       "mounted_power_kw": 966.3555,
       "mounted_machine_count": 254,
       "reserved_power_kw": 966.3555,
-      "occupied_slots": 270,
+      "occupied_slots": 258,
       "total_slots": 270,
       "power_limit_kw": 980.0
     },
@@ -629,11 +629,11 @@
       "site": "WhiteOak01",
       "warehouse_number": 1,
       "container_code": "US-WHITEOAK-01-C1",
-      "mounted_power_kw": 903.1605,
-      "mounted_machine_count": 247,
+      "mounted_power_kw": 922.383,
+      "mounted_machine_count": 252,
       "reserved_power_kw": 944.802,
-      "occupied_slots": 276,
-      "total_slots": 276,
+      "occupied_slots": 264,
+      "total_slots": 266,
       "power_limit_kw": 1000.0
     },
     {
@@ -673,8 +673,8 @@
       "site": "WhiteOak01",
       "warehouse_number": 5,
       "container_code": "US-WHITEOAK-01-C5",
-      "mounted_power_kw": 920.5515,
-      "mounted_machine_count": 242,
+      "mounted_power_kw": 924.264,
+      "mounted_machine_count": 243,
       "reserved_power_kw": 954.459,
       "occupied_slots": 252,
       "total_slots": 252,
@@ -684,8 +684,8 @@
       "site": "WhiteOak01",
       "warehouse_number": 6,
       "container_code": "US-WHITEOAK-01-C6",
-      "mounted_power_kw": 905.949,
-      "mounted_machine_count": 241,
+      "mounted_power_kw": 913.704,
+      "mounted_machine_count": 243,
       "reserved_power_kw": 947.2815,
       "occupied_slots": 252,
       "total_slots": 252,
@@ -709,16 +709,16 @@
       "mounted_power_kw": 898.8705,
       "mounted_machine_count": 243,
       "reserved_power_kw": 917.763,
-      "occupied_slots": 249,
-      "total_slots": 249,
+      "occupied_slots": 252,
+      "total_slots": 252,
       "power_limit_kw": 1000.0
     },
     {
       "site": "WhiteOak01",
       "warehouse_number": 9,
       "container_code": "US-WHITEOAK-01-C9",
-      "mounted_power_kw": 954.03,
-      "mounted_machine_count": 249,
+      "mounted_power_kw": 950.1525,
+      "mounted_machine_count": 248,
       "reserved_power_kw": 965.184,
       "occupied_slots": 252,
       "total_slots": 252,
@@ -728,11 +728,11 @@
       "site": "WhiteOak01",
       "warehouse_number": 10,
       "container_code": "US-WHITEOAK-01-C10",
-      "mounted_power_kw": 940.1865,
+      "mounted_power_kw": 940.3515,
       "mounted_machine_count": 244,
-      "reserved_power_kw": 947.9415,
-      "occupied_slots": 248,
-      "total_slots": 248,
+      "reserved_power_kw": 944.229,
+      "occupied_slots": 252,
+      "total_slots": 252,
       "power_limit_kw": 1000.0
     },
     {
@@ -742,8 +742,8 @@
       "mounted_power_kw": 982.872,
       "mounted_machine_count": 265,
       "reserved_power_kw": 986.436,
-      "occupied_slots": 276,
-      "total_slots": 276,
+      "occupied_slots": 270,
+      "total_slots": 275,
       "power_limit_kw": 1000.0
     },
     {
@@ -783,8 +783,8 @@
       "site": "WhiteOak01",
       "warehouse_number": 15,
       "container_code": "US-WHITEOAK-01-C15",
-      "mounted_power_kw": 952.56,
-      "mounted_machine_count": 275,
+      "mounted_power_kw": 949.05,
+      "mounted_machine_count": 274,
       "reserved_power_kw": 956.07,
       "occupied_slots": 276,
       "total_slots": 276,
@@ -808,8 +808,8 @@
       "mounted_power_kw": 942.62,
       "mounted_machine_count": 261,
       "reserved_power_kw": 953.45,
-      "occupied_slots": 276,
-      "total_slots": 276,
+      "occupied_slots": 270,
+      "total_slots": 270,
       "power_limit_kw": 1000.0
     },
     {
@@ -820,7 +820,7 @@
       "mounted_machine_count": 287,
       "reserved_power_kw": 1024.64,
       "occupied_slots": 288,
-      "total_slots": 300,
+      "total_slots": 295,
       "power_limit_kw": 1000.0
     },
     {
@@ -831,18 +831,18 @@
       "mounted_machine_count": 288,
       "reserved_power_kw": 1022.208,
       "occupied_slots": 288,
-      "total_slots": 300,
+      "total_slots": 288,
       "power_limit_kw": 1000.0
     },
     {
       "site": "WhiteOak01",
       "warehouse_number": 20,
       "container_code": "US-WHITEOAK-01-C20",
-      "mounted_power_kw": 898.953,
-      "mounted_machine_count": 237,
-      "reserved_power_kw": 929.6595,
-      "occupied_slots": 288,
-      "total_slots": 300,
+      "mounted_power_kw": 922.053,
+      "mounted_machine_count": 243,
+      "reserved_power_kw": 933.372,
+      "occupied_slots": 246,
+      "total_slots": 246,
       "power_limit_kw": 1000.0
     },
     {
@@ -896,16 +896,16 @@
       "mounted_power_kw": 940.8375,
       "mounted_machine_count": 258,
       "reserved_power_kw": 940.8375,
-      "occupied_slots": 276,
-      "total_slots": 276,
+      "occupied_slots": 258,
+      "total_slots": 258,
       "power_limit_kw": 1000.0
     },
     {
       "site": "WhiteOak01",
       "warehouse_number": 26,
       "container_code": "US-WHITEOAK-01-C26",
-      "mounted_power_kw": 979.83,
-      "mounted_machine_count": 275,
+      "mounted_power_kw": 976.32,
+      "mounted_machine_count": 274,
       "reserved_power_kw": 983.34,
       "occupied_slots": 276,
       "total_slots": 276,
@@ -1017,8 +1017,8 @@
       "mounted_power_kw": 878.9985,
       "mounted_machine_count": 243,
       "reserved_power_kw": 886.4235,
-      "occupied_slots": 268,
-      "total_slots": 268,
+      "occupied_slots": 246,
+      "total_slots": 246,
       "power_limit_kw": 1000.0
     },
     {
