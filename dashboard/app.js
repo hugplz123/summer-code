@@ -246,6 +246,7 @@ let coverageDialogState = null;
 let coverageDialogFilter = null;
 const hourCache = new Map();
 const dayTrendCache = new Map();
+const combinedTrendSiteCache = new Map();
 const coverageBadgeCache = new Map();
 const singleAnalysisSummaryCache = new Map();
 const detailSummaryCache = new Map();
@@ -2737,10 +2738,11 @@ function populateCombinedTrendDates() {
 function combinedSelectedDates() {
   const range = combinedSelectedTimeRange();
   if (!range) return [];
+  const available = new Set(currentSite()?.available_dates || dates || []);
   return combinedUtcDates(
     utcDateStringFromHour(range.startHour),
     utcDateStringFromHour(range.endHour),
-  );
+  ).filter(date => available.has(date));
 }
 
 function setCombinedTrendLoading(message) {
@@ -2754,6 +2756,58 @@ function setCombinedTrendLoading(message) {
   svg.setAttribute("height", 220);
   svg.innerHTML = `<text class="combined-trend-state" x="${width / 2}" y="110" text-anchor="middle">${esc(message)}</text>`;
   combinedTrendState = null;
+}
+
+async function loadCombinedTrendDayWithRetry(siteId, date) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await loadDayTrend(siteId, date);
+    } catch (error) {
+      lastError = error;
+      dayTrendCache.delete(`${siteId}/${date}`);
+      if (attempt === 0) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function loadCombinedTrendFallback(siteId, dates, token) {
+  const payloads = new Array(dates.length);
+  let nextIndex = 0;
+  let completed = 0;
+  let succeeded = 0;
+  const workerCount = Math.min(3, dates.length);
+  async function worker() {
+    while (nextIndex < dates.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const date = dates[index];
+      try {
+        payloads[index] = {
+          date,
+          payload: await loadCombinedTrendDayWithRetry(siteId, date),
+          error: null,
+        };
+        succeeded += 1;
+      } catch (error) {
+        console.error(error);
+        payloads[index] = { date, payload: null, error };
+      }
+      completed += 1;
+      if (token === combinedTrendRequestVersion) {
+        setCombinedTrendLoading(
+          `正在读取组合趋势 ${completed}/${dates.length} 天 · 已成功 ${succeeded} 天`,
+        );
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: workerCount }, () => worker()),
+  );
+  return payloads;
 }
 
 async function loadCombinedTrend() {
@@ -2776,21 +2830,62 @@ async function loadCombinedTrend() {
   const token = ++combinedTrendRequestVersion;
   combinedTrendHoverIndex = null;
   setCombinedTrendLoading(
-    `正在读取 ${site.data_center_name} 的 ${selectedDates.length} 个底层数据日…`,
+    `正在读取 ${site.data_center_name} 的轻量组合趋势…`,
   );
-  const payloads = await Promise.all(selectedDates.map(async date => {
-    try {
-      return {
-        date,
-        payload: await loadDayTrend(siteId, date),
-        error: null,
-      };
-    } catch (error) {
-      console.error(error);
-      return { date, payload: null, error };
+  let payloads = null;
+  try {
+    const compact = await loadCombinedTrendSite(siteId);
+    if (token !== combinedTrendRequestVersion) return;
+    const compactDays = compact?.days || {};
+    payloads = selectedDates.map(date => ({
+      date,
+      payload: Array.isArray(compactDays[date])
+        ? { warehouse_rows: compactDays[date] }
+        : null,
+      error: null,
+    }));
+    const missingDates = payloads
+      .filter(item => !item.payload)
+      .map(item => item.date);
+    if (missingDates.length) {
+      setCombinedTrendLoading(
+        `轻量数据缺少 ${missingDates.length} 天，正在限量回退读取…`,
+      );
+      const fallback = await loadCombinedTrendFallback(
+        siteId, missingDates, token,
+      );
+      const fallbackByDate = new Map(
+        fallback.map(item => [item.date, item]),
+      );
+      payloads = payloads.map(item =>
+        item.payload ? item : fallbackByDate.get(item.date) || item
+      );
     }
-  }));
+  } catch (error) {
+    if (token !== combinedTrendRequestVersion) return;
+    console.warn("轻量组合趋势读取失败，改用逐日数据", error);
+    payloads = await loadCombinedTrendFallback(
+      siteId, selectedDates, token,
+    );
+  }
   if (token !== combinedTrendRequestVersion) return;
+  if (!payloads) {
+    combinedTrendState = {
+      requestKey,
+      siteId,
+      siteName: site.data_center_name,
+      startDate,
+      endDate,
+      dates: selectedDates,
+      payloads: selectedDates.map(date => ({
+        date,
+        payload: null,
+        error: null,
+      })),
+    };
+    renderCombinedTrend();
+    return;
+  }
   combinedTrendState = {
     requestKey,
     siteId,
@@ -3094,6 +3189,9 @@ function renderCombinedTrend() {
   const successfulPayloads = combinedTrendState.payloads.filter(item =>
     item.payload
   ).length;
+  const failedDates = combinedTrendState.payloads
+    .filter(item => !item.payload)
+    .map(item => item.date);
   const scenario = combinedTrendState;
   const panels = combinedTrendPanelDefinitions(scope);
   const definitions = combinedTrendDefinitionsForScope(scope);
@@ -3109,7 +3207,8 @@ function renderCombinedTrend() {
     ? `单箱 ${warehouseName}`
     : "全场";
   $("combined-trend-meta").textContent =
-    `${scopeLabel} · ${mode === "daily" ? "按天" : "按小时"} · ${rangeLabel} · 底层数据 ${successfulPayloads}/${scenario.dates.length} 天已载入`;
+    `${scopeLabel} · ${mode === "daily" ? "按天" : "按小时"} · ${rangeLabel} · 底层数据 ${successfulPayloads}/${scenario.dates.length} 天已载入`
+    + (failedDates.length ? ` · ${failedDates.length} 天读取失败` : "");
   combinedTrendState = {
     ...scenario,
     scope,
@@ -3164,7 +3263,10 @@ function renderCombinedTrend() {
     svg.setAttribute("height", 220);
     svg.innerHTML = `<text class="combined-trend-state" x="${width / 2}" y="110" text-anchor="middle">当前范围没有可绘制的组合趋势数据</text>`;
     $("combined-trend-note").textContent =
-      `已载入 ${successfulPayloads}/${scenario.dates.length} 天，但没有可用的温湿度或功率字段。`;
+      `已载入 ${successfulPayloads}/${scenario.dates.length} 天，但没有可用的温湿度或功率字段。`
+      + (failedDates.length
+        ? ` 读取失败：${failedDates.join("、")}，重新选择时间范围可重试。`
+        : "");
     combinedTrendState = {
       ...scenario,
       scope,
@@ -3297,6 +3399,10 @@ function renderCombinedTrend() {
   $("combined-trend-note").textContent = mode === "daily"
     ? `每个点代表一个浏览器本地日期。温度、湿度和${scope === "warehouse" ? "单箱功率" : "场地负荷"}为有效小时等权平均；整体功耗比按当日全部有效小时功耗汇总 ÷ 有效算力汇总。${unitNote}。缺失值断线，不补 0。有效点：${coverageText}。展示时区 ${TIMEZONE_SCOPE}。`
     : `每个点代表一个浏览器本地小时。${scope === "warehouse" ? "单箱功率取所选矿箱的小时值" : "场地负荷为该小时矿箱字段汇总"}，整体功耗比 = 该小时有效功耗汇总 ÷ 有效算力汇总。${unitNote}。缺失小时断线，不补 0。有效点：${coverageText}。展示时区 ${TIMEZONE_SCOPE}。`;
+  if (failedDates.length) {
+    $("combined-trend-note").textContent +=
+      ` 读取失败：${failedDates.join("、")}，重新选择时间范围可重试。`;
+  }
   tooltip.hidden = true;
 }
 
@@ -4310,6 +4416,21 @@ function loadDayTrend(siteId, date) {
   );
   dayTrendCache.set(cacheKey, promise);
   promise.catch(() => dayTrendCache.delete(cacheKey));
+  return promise;
+}
+
+function loadCombinedTrendSite(siteId) {
+  if (combinedTrendSiteCache.has(siteId)) {
+    return combinedTrendSiteCache.get(siteId);
+  }
+  const version = encodeURIComponent(
+    catalog?.data_version || catalog?.exported_at || catalog?.latest_date,
+  );
+  const promise = fetchGzipJson(
+    `data/combined-trend/${siteId}.json.gz?v=${version}`,
+  );
+  combinedTrendSiteCache.set(siteId, promise);
+  promise.catch(() => combinedTrendSiteCache.delete(siteId));
   return promise;
 }
 

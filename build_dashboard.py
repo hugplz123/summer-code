@@ -28,6 +28,7 @@ CATALOG_SCHEMA_VERSION = "3.7"
 DAY_SCHEMA_VERSION = "3.1"
 HOUR_SCHEMA_VERSION = "3.4"
 SINGLE_ANALYSIS_SCHEMA_VERSION = "1.0"
+COMBINED_TREND_SCHEMA_VERSION = "1.0"
 ENVIRONMENT_SCHEMA_VERSION = "1.0"
 WAREHOUSE_NUMBER = re.compile(r"^C?0*(\d+)$", re.IGNORECASE)
 WAREHOUSE_COUNT_OVERRIDES = {"nimrod02": 16}
@@ -1342,6 +1343,56 @@ def single_analysis_site_summary(
     }
 
 
+def combined_trend_site_payload(
+    center_id, center_name, dates, rows_by_date
+):
+    """Build the compact hourly payload used by the linked trend chart."""
+    numeric_fields = (
+        "actual_power_kw",
+        "meter_power_kw",
+        "power_ratio_valid_power_sum_w",
+        "power_ratio_valid_hashrate_sum_ths",
+        "temperature_avg_c",
+        "container_environment_temperature_c",
+        "container_environment_humidity_percent",
+        "site_environment_temperature_c",
+        "site_environment_humidity_percent",
+    )
+    days = {}
+    payload_dates = []
+    for date in dates:
+        site_rows = [
+            row for row in rows_by_date.get(date, [])
+            if row["data_center_id"] == center_id
+        ]
+        if not site_rows:
+            continue
+        payload_dates.append(iso_date(date))
+        days[iso_date(date)] = [
+            {
+                "warehouse_id": row["warehouse_id"],
+                "warehouse_name": row["warehouse_name"],
+                "hour": row["hour"],
+                **{
+                    field: finite_number(row.get(field))
+                    for field in numeric_fields
+                },
+            }
+            for row in sorted(
+                site_rows,
+                key=lambda row: (row["hour"], row["warehouse_name"]),
+            )
+        ]
+    return {
+        "schema_version": COMBINED_TREND_SCHEMA_VERSION,
+        "site_id": center_id,
+        "site_name": center_name,
+        "timezone": DATA_TIMEZONE,
+        "dates": payload_dates,
+        "days": days,
+    }
+
+
 def write_gzip_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -1670,31 +1721,44 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
     hours_dir = data_dir / "hours"
     details_dir = data_dir / "details"
     single_analysis_dir = data_dir / "single-analysis"
+    combined_trend_dir = data_dir / "combined-trend"
     days_dir.mkdir(parents=True, exist_ok=True)
     hours_dir.mkdir(parents=True, exist_ok=True)
     details_dir.mkdir(parents=True, exist_ok=True)
     single_analysis_dir.mkdir(parents=True, exist_ok=True)
+    combined_trend_dir.mkdir(parents=True, exist_ok=True)
     remove_children(
         data_dir,
         {
             "catalog.json", "days", "hours", "details", "lark_power.json",
             "lark_power_history", "model_levels.json", "supabase_power.json",
             "environment_humidity.json", "single-analysis",
+            "combined-trend",
         },
     )
 
     day_files = set()
     hour_files = set()
     single_analysis_files = set()
+    combined_trend_files = set()
     for center_id, center_name in site_names.items():
         summary = single_analysis_site_summary(
             center_id, center_name, dates, rows_by_date, warehouses
         )
-        if not summary["dates"]:
-            continue
-        name = f"{center_id}.json.gz"
-        single_analysis_files.add(name)
-        write_gzip_json(single_analysis_dir / name, summary)
+        if summary["dates"]:
+            name = f"{center_id}.json.gz"
+            single_analysis_files.add(name)
+            write_gzip_json(single_analysis_dir / name, summary)
+
+        combined_payload = combined_trend_site_payload(
+            center_id, center_name, dates, rows_by_date
+        )
+        if combined_payload["dates"]:
+            name = f"{center_id}.json.gz"
+            combined_trend_files.add(name)
+            write_gzip_json(
+                combined_trend_dir / name, combined_payload
+            )
 
     for date, rows in rows_by_date.items():
         date_payload = {
@@ -1988,6 +2052,7 @@ def build(summary_root, destination, days=7, end_date=None, detail_root=None,
     remove_children(days_dir, day_files)
     remove_children(hours_dir, hour_files)
     remove_children(single_analysis_dir, single_analysis_files)
+    remove_children(combined_trend_dir, combined_trend_files)
     expected_detail_dirs = {path.split("/", 1)[0] for path in detail_paths}
     remove_children(details_dir, expected_detail_dirs)
     if details_dir.exists():
