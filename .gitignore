@@ -7,4 +7,5 @@ output/
 outputs/
 dashboard-server.log
 dashboard-server.err
+.dashboard-update.lock
 

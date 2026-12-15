@@ -13,6 +13,34 @@ $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $PendingDetailDates = ""
 $DetailSites = @("Nimrod01", "Nimrod02", "WhiteOak01", "May01", "Blossom01")
+$UpdateLockPath = Join-Path $PSScriptRoot ".dashboard-update.lock"
+
+$UpdateLock = $null
+try {
+    $UpdateLock = [IO.File]::Open(
+        $UpdateLockPath,
+        [IO.FileMode]::OpenOrCreate,
+        [IO.FileAccess]::ReadWrite,
+        [IO.FileShare]::None
+    )
+}
+catch [IO.IOException] {
+    Write-Host "An update is already running. Wait for it to finish before starting another one." `
+        -ForegroundColor Yellow
+    exit 75
+}
+
+try {
+    $lockText = "pid=$PID`nstarted_utc=$([DateTime]::UtcNow.ToString('o'))`n"
+    $lockBytes = [Text.Encoding]::UTF8.GetBytes($lockText)
+    $UpdateLock.SetLength(0)
+    $UpdateLock.Write($lockBytes, 0, $lockBytes.Length)
+    $UpdateLock.Flush()
+}
+catch {
+    $UpdateLock.Dispose()
+    throw
+}
 
 function Resolve-Git {
     $command = Get-Command git.exe -ErrorAction SilentlyContinue
@@ -89,6 +117,7 @@ function Resolve-DetailDatesToExport(
     return @($resolved | Sort-Object -Unique)
 }
 
+try {
 # Refresh and archive the public Lark capacity snapshot for the completed day.
 if ($Date) {
     try {
@@ -226,3 +255,9 @@ Write-Host ""
 Write-Host "Done through $latestDate." -ForegroundColor Green
 Write-Host "Local preview: http://127.0.0.1:8765/"
 Write-Host "Online dashboard: https://hugplz123.github.io/summer-code/"
+}
+finally {
+    if ($null -ne $UpdateLock) {
+        $UpdateLock.Dispose()
+    }
+}

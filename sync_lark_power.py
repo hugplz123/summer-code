@@ -136,6 +136,10 @@ def retryable_cli_failure(detail):
             "fetch failed",
             "network error",
             "temporarily unavailable",
+            "token refresh request failed",
+            "failed to refresh token",
+            "needs refresh",
+            "too many requests",
             "http 429",
             "http 500",
             "http 502",
@@ -143,6 +147,109 @@ def retryable_cli_failure(detail):
             "http 504",
         )
     )
+
+
+def parse_json_payload(text):
+    try:
+        payload = json.loads(text)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def user_auth_state(payload):
+    identities = payload.get("identities") or {}
+    user = identities.get("user") or {}
+    return (
+        str(user.get("status") or "").lower(),
+        str(user.get("tokenStatus") or "").lower(),
+    )
+
+
+def auth_retry_delay(attempt, base_delay, factor, max_delay):
+    delay = min(max_delay, base_delay * (factor ** attempt))
+    return delay * (1 + random.uniform(0, 0.1))
+
+
+def ensure_user_auth(
+    command,
+    profile,
+    retries,
+    retry_base_delay,
+    retry_factor,
+    retry_max_delay,
+):
+    """Verify and, when needed, refresh the user token with safe backoff."""
+    for attempt in range(retries + 1):
+        process = subprocess.run(
+            [
+                *command,
+                "--profile", profile,
+                "auth", "status",
+                "--json",
+                "--verify",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        payload = (
+            parse_json_payload(process.stdout)
+            or parse_json_payload(process.stderr)
+        )
+        detail = "\n".join(
+            value
+            for value in ((process.stderr or "").strip(), (process.stdout or "").strip())
+            if value
+        )
+        status, token_status = user_auth_state(payload)
+        if (
+            process.returncode == 0
+            and status == "ready"
+            and token_status == "valid"
+        ):
+            print(
+                f"Lark user authorization verified for profile {profile}.",
+                flush=True,
+            )
+            return payload
+
+        retryable = (
+            retryable_cli_failure(detail)
+            or retryable_lark_error(payload, detail)
+        )
+        if attempt < retries and retryable:
+            delay = auth_retry_delay(
+                attempt,
+                retry_base_delay,
+                retry_factor,
+                retry_max_delay,
+            )
+            print(
+                "Lark user authorization check hit a temporary OAuth/network "
+                f"error; retrying in {delay:.1f}s "
+                f"({attempt + 1}/{retries}).",
+                flush=True,
+            )
+            time.sleep(delay)
+            continue
+
+        if retryable:
+            raise RuntimeError(
+                "Lark user authorization is temporarily unavailable after "
+                f"{retries + 1} attempts. The dashboard was not changed; "
+                "wait a few minutes and run the update again."
+            )
+
+        state = f"status={status or 'unknown'}, tokenStatus={token_status or 'unknown'}"
+        raise RuntimeError(
+            "Lark user authorization is not valid "
+            f"({state}). Re-authorize profile {profile!r} with: "
+            f"lark-cli --profile {profile} auth login"
+        )
+    raise RuntimeError("Lark user authorization exhausted its retry budget")
 
 
 def request_page(
@@ -395,6 +502,14 @@ def write_json_atomic(path, payload):
 
 def sync(args):
     command = find_lark_command(args.lark_cli)
+    ensure_user_auth(
+        command,
+        args.profile,
+        args.auth_retries,
+        args.auth_retry_base_delay,
+        args.auth_retry_factor,
+        args.auth_retry_max_delay,
+    )
     items = fetch_records(
         command,
         args.profile,
@@ -476,6 +591,30 @@ def main():
         type=float,
         default=2.0,
         help="Initial retry delay in seconds; defaults to 2",
+    )
+    parser.add_argument(
+        "--auth-retries",
+        type=int,
+        default=3,
+        help="Retries when OAuth verification is temporarily unavailable",
+    )
+    parser.add_argument(
+        "--auth-retry-base-delay",
+        type=float,
+        default=30.0,
+        help="Initial OAuth retry delay in seconds; defaults to 30",
+    )
+    parser.add_argument(
+        "--auth-retry-factor",
+        type=float,
+        default=4.0,
+        help="OAuth retry delay multiplier; defaults to 4",
+    )
+    parser.add_argument(
+        "--auth-retry-max-delay",
+        type=float,
+        default=300.0,
+        help="Maximum OAuth retry delay in seconds; defaults to 300",
     )
     sync(parser.parse_args())
 

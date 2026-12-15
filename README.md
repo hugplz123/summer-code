@@ -41,6 +41,11 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dashboard
 4. 提交 `dashboard/` 的更新并推送到 GitHub；
 5. 由 GitHub Pages 自动发布，通常一两分钟后线上生效。
 
+更新脚本使用单实例锁。重复双击时，后启动的任务会提示
+`An update is already running` 并以退出码 `75` 停止，不会同时刷新 Lark 令牌。
+飞书授权服务临时返回 `429` 或网络错误时，脚本会自动等待并重试；只有令牌真正失效时
+才需要重新执行授权登录。
+
 也可以在 PowerShell 中运行：
 
 ```powershell
