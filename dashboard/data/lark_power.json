@@ -5,8 +5,8 @@
   "base_token": "XTdGbnElFaESn4s7UXrlNuSUgDg",
   "table_id": "tblwSxBniWNTLzwD",
   "view_id": "vewn9RGor2",
-  "snapshot_date": "2026-12-15",
-  "synced_at": "2026-12-16T03:38:16.328044+00:00",
+  "snapshot_date": "2026-12-16",
+  "synced_at": "2026-12-17T01:37:36.502986+00:00",
   "record_count": 96,
   "records": [
     {
@@ -1049,7 +1049,7 @@
       "container_code": "US-WHITEOAK-01-C39",
       "mounted_power_kw": 954.99,
       "mounted_machine_count": 262,
-      "reserved_power_kw": 973.215,
+      "reserved_power_kw": 969.57,
       "occupied_slots": 270,
       "total_slots": 270,
       "power_limit_kw": 1000.0
