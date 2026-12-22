@@ -4,9 +4,9 @@
   "base_token": "ElFJbNGGGaVxLGsi0bhlYjp5gdh",
   "table_id": "tblMgWKSaTOsx5Sw",
   "view_id": "vewlsAt3oa",
-  "synced_at": "2026-12-21T02:04:44.770246+00:00",
-  "record_count": 129,
-  "unique_mapping_count": 129,
+  "synced_at": "2026-12-22T02:05:42.562204+00:00",
+  "record_count": 138,
+  "unique_mapping_count": 138,
   "duplicate_keys": [],
   "records": [
     {
@@ -184,6 +184,17 @@
       "provider": "AntMiner",
       "sequence": "33",
       "source_record_id": "recvcHflBuQp27"
+    },
+    {
+      "model": "S19 XP",
+      "raw_model": "S19 XP",
+      "api_field": "0 | 112 TH/s ~ 2400 W",
+      "raw_api_field": "0 | 112 TH/s ~ 2400 W",
+      "level": "HM-112T/2400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "138",
+      "source_record_id": "reczz28o2S96Drva"
     },
     {
       "model": "S19 XP",
@@ -408,6 +419,17 @@
     {
       "model": "S19j XP",
       "raw_model": "S19j XP",
+      "api_field": "0 | 112 TH/s ~ 2400 W",
+      "raw_api_field": "0 | 112 TH/s ~ 2400 W",
+      "level": "HM-112T/2400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "139",
+      "source_record_id": "reczz28o2Sl3z5id"
+    },
+    {
+      "model": "S19j XP",
+      "raw_model": "S19j XP",
       "api_field": "0 | J/T 19.0",
       "raw_api_field": "0 | J/T 19.0",
       "level": "HM-19.0J/T",
@@ -496,6 +518,17 @@
     {
       "model": "S19j XP",
       "raw_model": "S19j XP",
+      "api_field": "1 | J/T 20.0",
+      "raw_api_field": "1 | J/T 20.0",
+      "level": "HM-20.0J/T",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "140",
+      "source_record_id": "reczz28o2UqZ1BzM"
+    },
+    {
+      "model": "S19j XP",
+      "raw_model": "S19j XP",
       "api_field": "1 | J/T 21.0",
       "raw_api_field": "1 | J/T 21.0",
       "level": "HM-21.0J/T",
@@ -536,6 +569,72 @@
       "provider": "AntMiner",
       "sequence": "60",
       "source_record_id": "recvlLN1rkaNpv"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 100 TH/s ~ 2100 W",
+      "raw_api_field": "0 | 100 TH/s ~ 2100 W",
+      "level": "HM-100T/2100W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "141",
+      "source_record_id": "reczz28o2W9HZ5kj"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 104 TH/s ~ 2200 W",
+      "raw_api_field": "0 | 104 TH/s ~ 2200 W",
+      "level": "HM-104T/2200W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "142",
+      "source_record_id": "reczz28o2WIGTZ9q"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 112 TH/s ~ 2400 W",
+      "raw_api_field": "0 | 112 TH/s ~ 2400 W",
+      "level": "HM-112T/2400W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "143",
+      "source_record_id": "reczz28o2Z6FhOhO"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 118 TH/s ~ 2600 W",
+      "raw_api_field": "0 | 118 TH/s ~ 2600 W",
+      "level": "HM-118T/2600W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "144",
+      "source_record_id": "reczz28o2ZRgEy7W"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 126 TH/s ~ 2800 W",
+      "raw_api_field": "0 | 126 TH/s ~ 2800 W",
+      "level": "HM-126T/2800W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "145",
+      "source_record_id": "reczz28o2ZvdeuKU"
+    },
+    {
+      "model": "S19k Pro",
+      "raw_model": "S19k Pro",
+      "api_field": "0 | 130 TH/s ~ 2950 W",
+      "raw_api_field": "0 | 130 TH/s ~ 2950 W",
+      "level": "HM-130T/2950W",
+      "brand": "AntMiner",
+      "provider": "HashMaster",
+      "sequence": "146",
+      "source_record_id": "reczz28o2aqhy3lb"
     },
     {
       "model": "S19k Pro",
