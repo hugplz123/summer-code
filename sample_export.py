@@ -17,6 +17,7 @@ from model_levels import (
     normalize_api_value,
     resolve_model_level,
 )
+from site_rules import temporary_site_assignment
 
 VENDOR_DIR = Path(__file__).resolve().parent.parent / "功耗数据更新" / "vendor"
 if VENDOR_DIR.exists():
@@ -729,11 +730,19 @@ def write_summary_only_outputs(output_dir, prefix, day, stat_date, site,
             row["矿箱号"] for row in summary_rows
         }),
         "warehouses_without_data": sorted(
-            row["name"] for row in warehouse_rows if row.get("type") == 1
-            and row["id"] not in {
+            row["name"] for row in warehouses.values()
+            if row["id"] not in {
                 summary["矿箱ID"] for summary in summary_rows
             }
         ),
+        "temporarily_assigned_warehouses": [
+            {
+                "warehouse_name": row["name"],
+                **temporary_site_assignment(site, row.get("name")),
+            }
+            for row in sorted(warehouses.values(), key=lambda item: item["name"])
+            if temporary_site_assignment(site, row.get("name"))
+        ],
         "summary_machine_count_total": machine_hours,
         "theoretical_power_source": str(Path(theoretical_power_path).resolve()),
         "theoretical_power_matched_rows": sum(
@@ -845,10 +854,11 @@ def export(config_path, stat_date, output_dir, reuse=False, site="Nimrod01",
                 "table": source_table, "day": stat_date, "rows": source_rows,
                 "warehouses": warehouse_rows, "templates": templates,
             }, ensure_ascii=False, default=str), encoding="utf-8")
-    warehouses = {
+    all_warehouses = {
         row["id"]: row for row in warehouse_rows
         if row.get("type") == 1 and row.get("is_deleted") == 0
     }
+    warehouses = dict(all_warehouses)
 
     anomalies = []
     # Select one source record per machine-hour before resolving its location.
@@ -892,7 +902,7 @@ def export(config_path, stat_date, output_dir, reuse=False, site="Nimrod01",
         for value in location_values:
             if isinstance(value, str):
                 location_id = value.split("-", 1)[0]
-                if location_id in warehouses:
+                if location_id in all_warehouses:
                     location_ids.add(location_id)
                 else:
                     invalid_locations.append(value)
@@ -912,6 +922,7 @@ def export(config_path, stat_date, output_dir, reuse=False, site="Nimrod01",
                  "detail": json.dumps(sorted(location_ids))}
             )
             continue
+        warehouse_id = next(iter(location_ids))
         if not row.get("ip"):
             anomalies.append(
                 {"hour": row["hour"], "ip": "", "source_id": row["id"],
@@ -919,7 +930,7 @@ def export(config_path, stat_date, output_dir, reuse=False, site="Nimrod01",
             )
             continue
 
-        row["warehouse_id"] = next(iter(location_ids))
+        row["warehouse_id"] = warehouse_id
         candidates.append(row)
 
     model_level_audit = defaultdict(int)
@@ -1220,9 +1231,17 @@ def export(config_path, stat_date, output_dir, reuse=False, site="Nimrod01",
         "output_dir": str(output_dir.resolve()),
         "warehouses_with_data": sorted({row["矿箱号"] for row in summary_rows}),
         "warehouses_without_data": sorted(
-            row["name"] for row in warehouse_rows if row.get("type") == 1
-            and row["id"] not in {key[0] for key in groups}
+            row["name"] for row in warehouses.values()
+            if row["id"] not in {key[0] for key in groups}
         ),
+        "temporarily_assigned_warehouses": [
+            {
+                "warehouse_name": row["name"],
+                **temporary_site_assignment(site, row.get("name")),
+            }
+            for row in sorted(warehouses.values(), key=lambda item: item["name"])
+            if temporary_site_assignment(site, row.get("name"))
+        ],
         "summary_machine_count_total": sum(row["矿机数量(去重IP)"] for row in summary_rows),
         "theoretical_power_source": str(Path(theoretical_power_path).resolve()),
         "theoretical_power_matched_rows": sum(

@@ -577,6 +577,33 @@ function currentSite() {
   return sites.find(site => site.data_center_id === $("site").value);
 }
 
+function isTemporaryWarehouse(warehouse) {
+  return Boolean(
+    warehouse?.temporary_site_name
+    || warehouse?.actual_site_name
+  );
+}
+
+function isSummaryWarehouse(warehouse) {
+  return !isTemporaryWarehouse(warehouse);
+}
+
+function siteWarehousesForSite(site = currentSite(), summaryOnly = false) {
+  return warehouses.filter(warehouse =>
+    warehouse.data_center_id === site?.data_center_id
+    && (!summaryOnly || isSummaryWarehouse(warehouse))
+  );
+}
+
+function isSummaryWarehouseRow(row, site = currentSite()) {
+  const centerId = row?.data_center_id ?? site?.data_center_id;
+  const warehouse = warehouses.find(item =>
+    item.data_center_id === centerId
+    && item.warehouse_id === row?.warehouse_id
+  );
+  return !warehouse || isSummaryWarehouse(warehouse);
+}
+
 function larkRecordFor(warehouse, date = selectedDate) {
   return warehouse?.lark_power_by_date?.[date] || null;
 }
@@ -682,10 +709,7 @@ function warehousesWithDataOnDate(site = currentSite(), date = selectedDate) {
 }
 
 function larkPowerSnapshot(site = currentSite(), date = selectedDate) {
-  const rows = warehouses
-    .filter(warehouse =>
-      warehouse.data_center_id === site?.data_center_id
-    )
+  const rows = siteWarehousesForSite(site, true)
     .map(warehouse => larkRecordFor(warehouse, date))
     .filter(Boolean);
   const siteSnapshot = site?.lark_power_by_date?.[date];
@@ -804,8 +828,7 @@ function incompleteWarehouseRows(site = currentSite(), date = selectedDate) {
     || expectedHoursPerDay;
   const coverage = site.warehouse_hours_by_date?.[date] || {};
   const datePrefix = compactDate(date);
-  return warehouses
-    .filter(warehouse => warehouse.data_center_id === site.data_center_id)
+  return siteWarehousesForSite(site, true)
     .map(warehouse => {
       const recordedHours = Array.isArray(coverage[warehouse.warehouse_id])
         ? [...new Set(coverage[warehouse.warehouse_id].map(Number))]
@@ -875,9 +898,7 @@ function sourceCoverageForDay(payload, site = currentSite(), date = selectedDate
     rowsByWarehouse.get(row.warehouse_id).push(row);
   }
 
-  const siteWarehouses = warehouses.filter(warehouse =>
-    warehouse.data_center_id === site?.data_center_id
-  );
+  const siteWarehouses = siteWarehousesForSite(site, true);
   const all = siteWarehouses.map(warehouse => {
     const rows = rowsByWarehouse.get(warehouse.warehouse_id) || [];
     const hoursWhere = predicate => rows
@@ -1848,8 +1869,11 @@ function render() {
   const centerId = $("site").value;
   const site = currentSite();
   const hour = Number($("hour").value);
-  const siteWarehouses = warehouses.filter(warehouse =>
-    warehouse.data_center_id === centerId
+  const siteWarehouses = siteWarehousesForSite(site, false);
+  const summarySiteWarehouses = siteWarehousesForSite(site, true);
+  const temporarySiteWarehouses = siteWarehouses.filter(isTemporaryWarehouse);
+  const summaryWarehouseIds = new Set(
+    summarySiteWarehouses.map(warehouse => warehouse.warehouse_id),
   );
   const configuredIds = new Set(
     siteWarehouses.map(warehouse => warehouse.warehouse_id),
@@ -1859,14 +1883,17 @@ function render() {
     && row.hour === hour
     && configuredIds.has(row.warehouse_id)
   );
-  const machineRows = currentRows.filter(hasMachineData);
-  const meterRows = currentRows.filter(hasMeterData);
-  const activeWarehouseCount = siteWarehouses.length;
+  const summaryCurrentRows = currentRows.filter(row =>
+    summaryWarehouseIds.has(row.warehouse_id)
+  );
+  const machineRows = summaryCurrentRows.filter(hasMachineData);
+  const meterRows = summaryCurrentRows.filter(hasMeterData);
+  const activeWarehouseCount = summarySiteWarehouses.length;
   const machineCount = sum(machineRows, "machine_count");
   const actualPower = finiteSum(machineRows, "actual_power_kw");
   const meterPower = finiteSum(meterRows, "meter_power_kw");
   const theoryPower = siteTheoreticalPower(dailyFor(selectedDate, site))
-    ?? sum(currentRows, "theoretical_power_kw");
+    ?? sum(summaryCurrentRows, "theoretical_power_kw");
   const validSamples = sum(machineRows, "power_ratio_sample_count");
   const lark = larkPowerSnapshot(site, selectedDate);
   const machineReportedBoxes = new Set(
@@ -1892,7 +1919,12 @@ function render() {
       : "矿箱功率趋势";
   $("trend-title").textContent = `${site.data_center_name} ${trendLabel}`;
   $("trend").setAttribute("aria-label", `${site.data_center_name} ${trendLabel}`);
-  const warehouseCoverage = `${activeWarehouseCount} 个矿箱`;
+  const temporaryWarehouseLabel = temporarySiteWarehouses
+    .map(warehouse => warehouse.warehouse_name)
+    .join("、");
+  const warehouseCoverage = temporaryWarehouseLabel
+    ? `汇总 ${activeWarehouseCount} 个矿箱 · 另展示 ${temporaryWarehouseLabel}`
+    : `${activeWarehouseCount} 个矿箱`;
   $("meta").textContent = `当前 ${selectedDate}（UTC 数据日）· 浏览器本地 ${localDayRangeLabel(selectedDate)} · ${siteCoverageLabel(daily, site)} · ${warehouseCoverage}`;
   document.title = `${site.data_center_name} · 矿箱负荷 · ${DISPLAY_TIMEZONE_LABEL}`;
   renderCoverage(daily, site, lark);
@@ -1960,7 +1992,7 @@ function render() {
         `当前小时 ${hourLabel(hour)}`, "hour-coverage",
       )}
       ${overviewSupportMetric(
-        "场地小时整体功耗比", fmtRatio(ratio(currentRows)), "W/TH",
+        "场地小时整体功耗比", fmtRatio(ratio(summaryCurrentRows)), "W/TH",
         `口径：当前小时有效矿机功耗汇总 ÷ 有效算力汇总 · ${fmt(machineCount, 0)} 台 · 有效样本 ${validSamples}`,
         "ratio",
       )}
@@ -2034,7 +2066,18 @@ function render() {
       || byNameAsc(a, b);
   });
 
-  $("count").textContent = `${site.data_center_name} · ${rows.length} 个矿箱`;
+  const visibleSummaryCount = rows.filter(row =>
+    !isTemporaryWarehouse(row)
+  ).length;
+  const visibleTemporaryLabel = rows
+    .filter(isTemporaryWarehouse)
+    .map(row => row.warehouse_name)
+    .join("、");
+  const countSummary = visibleTemporaryLabel
+    ? ` · 另展示 ${visibleTemporaryLabel}`
+    : "";
+  $("count").textContent =
+    `${site.data_center_name} · ${visibleSummaryCount} 个矿箱${countSummary}`;
   $("detail-note").textContent = detailAvailable()
     ? "当前日期支持下钻到算力组、型号、档位和单机（含功耗上限）"
     : "该日期只保留矿箱汇总；单机明细需当日导出";
@@ -2174,6 +2217,10 @@ function hourlySeries() {
   );
   const rowsByHour = new Map();
   for (const row of dayData.warehouse_rows || []) {
+    if (row.data_center_id !== site?.data_center_id
+      || !isSummaryWarehouseRow(row, site)) {
+      continue;
+    }
     const hour = Number(row.hour);
     if (!rowsByHour.has(hour)) rowsByHour.set(hour, []);
     rowsByHour.get(hour).push(row);
@@ -2562,7 +2609,7 @@ function combinedTrendSeries(
         warehouseId != null
         && String(row.warehouse_id) === String(warehouseId)
       )
-      : rows;
+      : rows.filter(row => isSummaryWarehouseRow(row));
     hourlyByDate.set(
       date,
       Array.from({ length: expectedHoursPerDay }, (_, index) =>

@@ -46,6 +46,25 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dashboard
 飞书授权服务临时返回 `429` 或网络错误时，脚本会自动等待并重试；只有令牌真正失效时
 才需要重新执行授权登录。
 
+Blossom01 的矿箱温湿度使用独立 Govee 账号采集。Govee OpenAPI 只返回设备
+当前读数，不支持按日期查询历史，因此过去缺失的 7 天无法从该接口回补。
+本机采集任务会读取当前读数并直接写入
+`data_warehouse.container_temperature_humidity_hourly`；写入后仍由
+`sync_environment_humidity.py` 从数据库生成看板温湿度快照。只有持续采集后，
+后续日期才会逐步形成完整的小时曲线。Key 仅保存在被 `.gitignore` 排除的
+`.govee_blossom.local.env`，不会进入 Git 或线上页面。
+采集器同时写入 Blossom01 的场地天气字段，避免覆盖主采集器已有的场地温湿度。
+
+如需积累完整小时数据，可在本机安装每小时采集任务：
+
+```powershell
+.\install-blossom-govee-task.ps1
+```
+
+任务只调用 Govee API 并覆盖 `Blossom01` 当前 UTC 小时的数据库行，不会写入
+其他场地，也不会直接发布 GitHub。下一次运行 `update-dashboard.cmd` 时，
+`sync_environment_humidity.py` 会读取近 7 天数据库数据并重建看板。
+
 也可以在 PowerShell 中运行：
 
 ```powershell

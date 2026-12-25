@@ -179,6 +179,12 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
+& python sync_blossom_govee.py
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Blossom01 Govee MySQL sync failed; using the existing database rows." `
+        -ForegroundColor Yellow
+}
+
 & python sync_environment_humidity.py --end $meterEndDate --days $Days
 if ($LASTEXITCODE -ne 0) {
     $environmentSnapshot = "dashboard\data\environment_humidity.json"

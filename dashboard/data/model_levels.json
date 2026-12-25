@@ -4,9 +4,9 @@
   "base_token": "ElFJbNGGGaVxLGsi0bhlYjp5gdh",
   "table_id": "tblMgWKSaTOsx5Sw",
   "view_id": "vewlsAt3oa",
-  "synced_at": "2026-12-23T01:38:54.519334+00:00",
-  "record_count": 138,
-  "unique_mapping_count": 138,
+  "synced_at": "2026-12-25T03:21:29.482022+00:00",
+  "record_count": 139,
+  "unique_mapping_count": 139,
   "duplicate_keys": [],
   "records": [
     {
@@ -1504,6 +1504,17 @@
       "provider": "HashMaster",
       "sequence": "136",
       "source_record_id": "reczz28jkDD7V1yg"
+    },
+    {
+      "model": "S21e Hyd.",
+      "raw_model": "S21e Hyd.",
+      "api_field": "0",
+      "raw_api_field": "0",
+      "level": "官固-Normal",
+      "brand": "AntMiner",
+      "provider": "AntMiner",
+      "sequence": "147",
+      "source_record_id": "reczz28pc5NcUqHD"
     },
     {
       "model": "Z15 Pro",

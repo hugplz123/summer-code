@@ -31,11 +31,11 @@ BATCH_LIMIT = 200
 UTC = dt.timezone.utc
 
 TIME_FIELD_ID = "fldKW8JRGv"
-TIME_FIELD_NAME = "时间"
+TIME_FIELD_NAME = "时间（UTC0）"
 SITE_FIELD_ID = "fldcObjnol"
 SITE_FIELD_NAME = "场地"
 POWER_FIELD_ID = "fldfwMRnnu"
-POWER_FIELD_NAME = "电表总功率"
+POWER_FIELD_NAME = "电表总功率kW"
 
 
 def normalize_utc_hour(value):
@@ -341,12 +341,21 @@ def fetch_target_records(
                     "Meter Lark table record-list did not create its manifest"
                 )
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            columns = manifest.get("columns") or {}
+            name_to_id = {
+                name: column.get("field_id")
+                for name, column in columns.items()
+                if isinstance(column, dict) and column.get("field_id")
+            }
             with output.open(encoding="utf-8") as stream:
-                records.extend(
-                    json.loads(line)
-                    for line in stream
-                    if line.strip()
-                )
+                for line in stream:
+                    if not line.strip():
+                        continue
+                    record = json.loads(line)
+                    records.append({
+                        name_to_id.get(name, name): value
+                        for name, value in record.items()
+                    })
             if not manifest.get("has_more"):
                 return records
             next_offset = manifest.get("next_offset")

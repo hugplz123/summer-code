@@ -22,12 +22,14 @@ TABLE = "container_temperature_humidity_hourly"
 DEFAULT_CONFIG_PATH = Path("../功耗数据更新/config.toml")
 DEFAULT_OUTPUT_PATH = Path("dashboard") / "data" / "environment_humidity.json"
 WAREHOUSE_NUMBER = re.compile(r"^C?0*(\d+)$", re.IGNORECASE)
+BLOSSOM02_WAREHOUSE_NUMBER = re.compile(r"^B2C0*(\d+)$", re.IGNORECASE)
 CANONICAL_SITES = {
     "nimrod01": "Nimrod01",
     "nimrod02": "Nimrod02",
     "whiteoak01": "WhiteOak01",
     "may01": "May01",
     "blossom01": "Blossom01",
+    "blossom02": "Blossom02",
 }
 
 
@@ -69,11 +71,14 @@ def canonical_site(value):
 def normalize_warehouse(value):
     text = str(value or "").strip()
     match = WAREHOUSE_NUMBER.fullmatch(text)
-    if not match:
-        raise ValueError(
-            f"Unsupported {TABLE}.container_no: {value!r}"
-        )
-    return f"C{int(match.group(1)):02d}"
+    if match:
+        return f"C{int(match.group(1)):02d}"
+    match = BLOSSOM02_WAREHOUSE_NUMBER.fullmatch(text)
+    if match:
+        return f"B2C{int(match.group(1)):02d}"
+    raise ValueError(
+        f"Unsupported {TABLE}.container_no: {value!r}"
+    )
 
 
 def utc_timestamp(value, field):

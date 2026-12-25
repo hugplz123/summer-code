@@ -331,6 +331,13 @@ function larkKey(site, warehouseNumber) {
 
 function verifyPublishedData() {
   const catalog = readJson(path.join(DATA, "catalog.json"));
+  const temporaryWarehouseIds = new Set(
+    catalog.warehouses
+      .filter(warehouse => warehouse.temporary_site_name)
+      .map(warehouse => warehouse.warehouse_id),
+  );
+  const isOfficialWarehouseRow = row =>
+    !temporaryWarehouseIds.has(row.warehouse_id);
   assert.equal(catalog.schema_version, "3.7");
   assert.equal(catalog.timezone, "UTC+0");
   assert.equal(catalog.date_range.days, 7);
@@ -509,10 +516,23 @@ function verifyPublishedData() {
   });
   assert.equal(catalog.lark_power.power_limit_warehouses, 96);
 
-  assert.equal(catalog.warehouses.length, 96);
+  assert.equal(catalog.warehouses.length, 97);
+  assert.equal(
+    catalog.warehouses.filter(warehouse => warehouse.temporary_site_name).length,
+    1,
+  );
   const theoreticalPowerByWarehouseId = new Map();
   let matchedWarehouses = 0;
   for (const warehouse of catalog.warehouses) {
+    if (warehouse.temporary_site_name) {
+      assert.equal(warehouse.data_center_name, "Blossom01");
+      assert.equal(warehouse.warehouse_name, "B2C01");
+      assert.equal(warehouse.temporary_site_name, "Blossom01");
+      assert.equal(warehouse.actual_site_name, "Blossom02");
+      assert.equal(warehouse.theoretical_power_kw, null);
+      theoreticalPowerByWarehouseId.set(warehouse.warehouse_id, null);
+      continue;
+    }
     const warehouseNumber = normalizeWarehouseNumber(
       warehouse.warehouse_name,
     );
@@ -650,7 +670,7 @@ function verifyPublishedData() {
         siteDay.warehouse_rows.map(row => row.hour),
       )].sort((left, right) => left - right);
       const expectedSummaries = expectedHourlySummaries(
-        siteDay.warehouse_rows,
+        siteDay.warehouse_rows.filter(isOfficialWarehouseRow),
       );
       const expectedPeaks = expectedWarehouseDailyPeaks(
         siteDay.warehouse_rows,
@@ -721,9 +741,9 @@ function verifyPublishedData() {
     assert(expectedDailyKeys.has(dailyKey), `unexpected daily row: ${dailyKey}`);
     assert(!actualDailyKeys.has(dailyKey), `duplicate daily row: ${dailyKey}`);
     actualDailyKeys.add(dailyKey);
-    const rows = rowsByDate.get(daily.date).filter(row =>
-      row.data_center_id === daily.data_center_id
-    );
+    const rows = rowsByDate.get(daily.date)
+      .filter(row => row.data_center_id === daily.data_center_id)
+      .filter(isOfficialWarehouseRow);
     const powerRows = rows.filter(row =>
       row.actual_power_kw != null
         || Number(row.machine_count || 0) > 0
